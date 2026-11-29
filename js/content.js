@@ -27,7 +27,12 @@
     window.addEventListener("load", initmKiller);
 
 	document.addEventListener('minerBlocked', function(e) {
-		chrome.runtime.sendMessage({action: 'minerBlockedFromContent', minerUrl: e.detail.minerUrl}, function() {});
+		let detail = e.detail;
+		let label = (typeof detail === 'string') ? detail : (detail && detail.minerUrl);
+		if(typeof label !== 'string' || !label.length) {
+			return;
+		}
+		chrome.runtime.sendMessage({action: 'minerBlockedFromContent', minerUrl: label.slice(0, 100)}, function() {});
 	}, false);
 
 }());
