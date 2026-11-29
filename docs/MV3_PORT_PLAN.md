@@ -5,13 +5,21 @@
 Steps 1–6 of "Suggested order of work" are implemented on `mv3-port`; step 7 is partly done (version
 2.0.0, README). Not done: `web-ext lint`, store submissions.
 
-Passing:
-- `npm test`: rules up to date + converter/matcher unit tests
-- `npm run test:browser`: Chromium (Playwright), test cases 1–7 below
-- `npm run test:firefox`: Firefox 161 and Firefox ESR 128.14 (geckodriver), test cases 1–6
-  (no forced background restart in Firefox)
+Passing (all run by `.github/workflows/test.yml`):
+- `npm test`: rules up to date + converter/matcher and build-script unit tests
+- `npm run test:browser`: Chromium (Playwright)
+- `npm run test:firefox`: Firefox 161 and Firefox ESR 128.14 (geckodriver)
+- `npm run test:firefox -- --migrate`: install the MV2 build from `master`, seed 1.2.x settings, update
+  to the working tree; settings must survive and the whitelist is normalised
 - `npm run test:firefox -- --mv2`: the MV2 build from `master` in Firefox 161, as a baseline. Same
   results, except that MV2 lists root domains in the popup where MV3 lists filter labels.
+
+The shared scenarios (`test/browser/scenarios.mjs`) cover test cases 1–7 below plus: iframes,
+websocket-only filters and `?proxy=ws://`, exact-host whitelisting (not leaking to other sites, covering
+iframes of a whitelisted page), the real popup and options UI (buttons, invalid filters, whitelist
+add/remove), the "show count" toggle, browser acceptance of every static regex rule, and a full browser
+restart (Chromium). Firefox can't restart temporary add-ons, so the two restart checks run in Chromium
+only.
 
 **MV2 is dropped.** Firefox supports MV3 (all APIs used here since 128), so there's no separate MV2
 build. Firefox < 128 users (e.g. ESR 115) stay on 1.2.17 because of `strict_min_version`.
@@ -48,8 +56,8 @@ Decisions and deviations from the plan below:
   `registerContentScripts` hasn't finished yet. The Firefox test waits 1.5 s after install.
 
 Test browsers: the Firefox tests expect Firefox and geckodriver in `~/.cache/minerblock-test`
-(`ff161/`, `ff128/`, `bin/geckodriver`; override with `FIREFOX_BIN` / `GECKODRIVER`), from
-archive.mozilla.org and the geckodriver GitHub releases.
+(`firefox-stable/`, `firefox-esr/`, `bin/geckodriver`; override with `FIREFOX_BIN` / `GECKODRIVER`),
+downloaded at pinned versions by `scripts/get-test-browsers.sh`.
 
 Still open: `web-ext lint`, filter list refresh, a Firefox background-restart test.
 

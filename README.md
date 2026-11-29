@@ -21,12 +21,16 @@ Request blocking uses `declarativeNetRequest`, so the badge shows the number of 
 ```
 npm run build:rules   # writes rules/filters.json and rules/filters-index.json
 npm test              # checks that the rules are up to date + converter unit tests
-npm install && npm run test:browser   # end-to-end check in Chromium (Playwright)
+npm install && npx playwright install chromium
+npm run test:browser                  # end-to-end check in Chromium (Playwright)
+
+sh scripts/get-test-browsers.sh       # pinned Firefox stable + ESR and geckodriver
 npm run test:firefox                  # end-to-end check in Firefox (geckodriver)
+npm run test:firefox -- --migrate     # update from the MV2 build on master, settings must survive
 npm run test:firefox -- --mv2         # same checks against the old MV2 build on master
 ```
 
-The Firefox test uses `FIREFOX_BIN` and `GECKODRIVER`, defaulting to `~/.cache/minerblock-test/ff161/firefox/firefox` and `~/.cache/minerblock-test/bin/geckodriver`.
+The end-to-end scenarios live in `test/browser/scenarios.mjs` and are shared by both browsers. The Firefox test uses `FIREFOX_BIN` and `GECKODRIVER`, defaulting to `~/.cache/minerblock-test/firefox-stable/firefox/firefox` and `~/.cache/minerblock-test/bin/geckodriver`; the ESR build is in `firefox-esr/`. GitHub Actions runs all of the above (`.github/workflows/test.yml`).
 
 Load the repository folder as an unpacked extension (`chrome://extensions`, or `about:debugging` in Firefox).
 
