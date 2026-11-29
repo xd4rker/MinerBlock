@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { startServer, runScenarios, runMigrationChecks, LEGACY_SETTINGS, HOSTS } from './scenarios.mjs';
+import { startServer, runScenarios, runMigrationChecks, LEGACY_SETTINGS, HOSTS, MINER_STATE } from './scenarios.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const cache = join(homedir(), '.cache', 'minerblock-test');
@@ -180,9 +180,9 @@ const driver = {
         await go('about:blank');
         await go(url);
         await sleep(3000); // minerkill scans 2s after load / document_idle
-        const stopped = await run('return window.minerStopped === true;');
+        const state = await run('return ' + MINER_STATE + ';');
         await toExt();
-        return { stopped };
+        return state;
     },
     // Always in the extension tab (selectSite / visit may have left another selected).
     async ext(body, ...args) {

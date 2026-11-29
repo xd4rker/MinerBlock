@@ -3,7 +3,7 @@
 // Each driver provides:
 //   name, mv                    browser label, manifest version under test
 //   visit(url)                  load url in the site tab, wait for minerkill,
-//                               resolve to { stopped } (did the inline miner stop)
+//                               resolve to the page's MINER_STATE expression
 //   ext(body, ...args)          run an async function body in the extension tab;
 //                               `api` is browser.* (Firefox) or chrome.*, `args` the args
 //   openExt(path)               load an extension page in the extension tab
@@ -18,6 +18,17 @@
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 
+// Evaluated in the site page after a visit: which fake inline miners were
+// stopped (stopped = CoinHive, the one most checks look at).
+export const MINER_STATE = `({
+    stopped: window.minerStopped === true,
+    mineralt: window.mineraltStopped === true,
+    webminerpool: window.wmpStopped === true,
+    lookalike: window.lookalikeStopped === true,
+    globalsCleared: 'fakeMiner' in window && window.fakeMiner === null
+        && window.fakeMineralt === null && window.fakeWmp === null,
+})`;
+
 // Hostnames the pages use; drivers must resolve all of them to 127.0.0.1.
 export const HOSTS = [
     'site.test', 'other.test', 'frame.test', 'coinhive.com', 'cdn.userblocked.test',
@@ -29,10 +40,15 @@ export async function startServer() {
     let port;
     const pages = {
         // Static filters (path wildcard + host with path and port), user filter
-        // host, an unrelated script, and a CoinHive-shaped inline miner.
+        // host, an unrelated script, and inline miners shaped like the three
+        // families minerkill.js detects, plus a look-alike that is no miner.
         '/': () => `<!doctype html><title>miner</title>
 <script>
   window.fakeMiner = { _siteKey: 'k', isRunning() { return true; }, stop() { window.minerStopped = true; } };
+  window.fakeMineralt = { db() {}, getlf() {}, hps() { return 42; }, stop() { window.mineraltStopped = true; } };
+  window.fakeWmp = { addWorker() {}, startMining() {}, totalhashes: 0, stopMining() { window.wmpStopped = true; } };
+  // Has isRunning/stop like CoinHive, but no site key: must be left alone.
+  window.lookalike = { isRunning() { return false; }, stop() { window.lookalikeStopped = true; } };
 </script>
 <script src="/lib/coinhive.min.js"></script>
 <script src="http://coinhive.com:${port}/lib/x.js"></script>
@@ -183,6 +199,20 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(r.stopped, 'inline miner not stopped');
     });
 
+    await step('inline miner killer stops CoinHive, Mineralt and Webminerpool, not look-alikes', async () => {
+        const r = await visit();
+        assert.ok(r.stopped, 'CoinHive-style miner not stopped');
+        assert.ok(r.mineralt, 'Mineralt-style miner not stopped');
+        assert.ok(r.webminerpool, 'Webminerpool-style miner not stopped');
+        assert.ok(r.globalsCleared, 'miner globals not set to null');
+        assert.ok(!r.lookalike, 'look-alike object without a site key was stopped');
+        const out = await openPopup();
+        for (const e of ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)']) {
+            assert.ok(out.rows.includes(e), `popup misses "${e}": [${out.rows.join(', ')}]`);
+        }
+        await d.openExt('options.html');
+    });
+
     await step('miner script inside a third-party iframe is blocked', async () => {
         await visit(srv.url('site.test', '/frame'));
         assert.ok(hit('frame.test') && hit('/inner'), 'iframe did not load');
@@ -307,7 +337,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
 
         let r = await visit();
         assert.ok(hit('/lib/coinhive.min.js') && hit('coinhive.com') && hit('userblocked.test'), 'still blocking: ' + JSON.stringify(r.hits));
-        assert.ok(!r.stopped, 'minerkill ran on whitelisted site');
+        assert.ok(!r.stopped && !r.mineralt && !r.webminerpool, 'minerkill ran on whitelisted site');
 
         await visit(srv.url('site.test', '/frame'));
         assert.ok(hit('/lib/coinhive.min.js'), 'iframe of a whitelisted page still blocked');
@@ -355,7 +385,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.equal((await settings()).mbRunStatus, false);
         let r = await visit();
         assert.ok(hit('/lib/coinhive.min.js') && hit('coinhive.com') && hit('userblocked.test'), 'blocked while paused');
-        assert.ok(!r.stopped, 'minerkill ran while paused');
+        assert.ok(!r.stopped && !r.mineralt && !r.webminerpool, 'minerkill ran while paused');
 
         const popup = await openPopup();
         assert.deepEqual(popup.buttons, ['startButton', 'addWlist']);

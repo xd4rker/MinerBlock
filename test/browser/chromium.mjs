@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { startServer, runScenarios } from './scenarios.mjs';
+import { startServer, runScenarios, MINER_STATE } from './scenarios.mjs';
 
 const extPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const onlyIndex = process.argv.indexOf('--only');
@@ -48,7 +48,7 @@ const driver = {
         await sitePage.goto('about:blank');
         await sitePage.goto(url);
         await sitePage.waitForTimeout(3000); // minerkill scans 2s after document_idle
-        return { stopped: await sitePage.evaluate(() => window.minerStopped === true) };
+        return sitePage.evaluate(MINER_STATE);
     },
     ext(body, ...args) {
         // A string expression is evaluated over CDP, so the page CSP doesn't apply.
