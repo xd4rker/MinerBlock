@@ -8,6 +8,28 @@ MinerBlock is an efficient browser extension that aims to block browser-based cr
 # How does it work?
 The extension uses two different approaches to block miners. The first one is based on blocking requests/scripts loaded from a blacklist, this is the traditional approach adopted by most ad-blockers and other mining blockers. The other approach which makes MinerBlock more efficient against cryptojacking is detecting potential mining behaviour inside loaded scripts and kills them immediately. This makes the extension able to block inline scripts as well as miners running through proxies.
 
+# Supported browsers
+Version 2 is a Manifest V3 extension:
+- Chrome, Edge, Opera and other Chromium-based browsers: 121 or newer
+- Firefox: 128 or newer (needed for page-world content scripts). If Firefox has not granted access to all websites, the settings page shows a button to grant it.
+
+Request blocking uses `declarativeNetRequest`, so the badge shows the number of blocked *requests* on the current tab. The popup lists the blocked domains or filters, and the inline miners that were stopped.
+
+# Development
+`assets/filters.txt` is the source of truth for the blocklist. After editing it, regenerate the static ruleset:
+
+```
+npm run build:rules   # writes rules/filters.json and rules/filters-index.json
+npm test              # checks that the rules are up to date + converter unit tests
+npm install && npm run test:browser   # end-to-end check in Chromium (Playwright)
+npm run test:firefox                  # end-to-end check in Firefox (geckodriver)
+npm run test:firefox -- --mv2         # same checks against the old MV2 build on master
+```
+
+The Firefox test uses `FIREFOX_BIN` and `GECKODRIVER`, defaulting to `~/.cache/minerblock-test/ff161/firefox/firefox` and `~/.cache/minerblock-test/bin/geckodriver`.
+
+Load the repository folder as an unpacked extension (`chrome://extensions`, or `about:debugging` in Firefox).
+
 # Credit
 - [Font Awesome](http://fontawesome.io/) by [Dave Gandy](https://github.com/davegandy)
 - Icon grabbed from [tools-and-utensils](https://www.shareicon.net/author/tools-and-utensils)

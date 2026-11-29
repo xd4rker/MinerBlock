@@ -1,5 +1,58 @@
 # Manifest V3 Port Plan
 
+## Status (2026-11-29)
+
+Steps 1–6 of "Suggested order of work" are implemented on `mv3-port`; step 7 is partly done (version
+2.0.0, README). Not done: `web-ext lint`, store submissions.
+
+Passing:
+- `npm test`: rules up to date + converter/matcher unit tests
+- `npm run test:browser`: Chromium (Playwright), test cases 1–7 below
+- `npm run test:firefox`: Firefox 161 and Firefox ESR 128.14 (geckodriver), test cases 1–6
+  (no forced background restart in Firefox)
+- `npm run test:firefox -- --mv2`: the MV2 build from `master` in Firefox 161, as a baseline. Same
+  results, except that MV2 lists root domains in the popup where MV3 lists filter labels.
+
+**MV2 is dropped.** Firefox supports MV3 (all APIs used here since 128), so there's no separate MV2
+build. Firefox < 128 users (e.g. ESR 115) stay on 1.2.17 because of `strict_min_version`.
+
+Decisions and deviations from the plan below:
+
+- **Converter (`js/dnr.js`)**: `*://*.host/*` → `||host^`; `*://*/*frag*` → `frag` (end-anchored with `|`
+  when the pattern has no trailing `*`). Host + path filters (e.g. `*://*.coinhive.com/lib*`) become a
+  `regexFilter`, because match patterns ignore the port and a `urlFilter` can't (66 regex rules).
+  `ws://`/`wss://` filters are restricted to `resourceTypes: ["websocket"]`, otherwise e.g.
+  `wss://*.vidoza.net/*` would block the whole site. `main_frame` is not blocked (DNR default).
+- **Badge and popup list in Chrome**: Chrome's built-in per-tab count of blocked requests
+  (`setExtensionActionOptions`); inline kills are not in the badge. The popup takes labels from
+  `getMatchedRules` (static rules via `rules/filters-index.json`, user rules by index) plus inline kills
+  from `storage.session`. `getMatchedRules` showed no rate limit in 30 consecutive calls with
+  `declarativeNetRequestFeedback`.
+- **Badge and popup list in Firefox**: Firefox (161) has neither `getMatchedRules` nor
+  `setExtensionActionOptions`, and `testMatchOutcome` only works with the hidden
+  `extensions.dnr.feedback` pref. Instead, the background listens to the non-blocking
+  `webRequest.onErrorOccurred` (only when `getMatchedRules` is missing). For `NS_ERROR_ABORT` failures it
+  matches the URL against our own enabled rules in JS (`mbDnr.compileCondition`), stores the label per
+  tab in `storage.session` and sets the badge by hand (unique labels, inline kills included, as in MV2).
+  This needs the `webRequest` permission (no extra warning next to `<all_urls>`).
+- **Whitelist**: exact host (as in MV2), as a `regexFilter` `allowAllRequests` rule on `main_frame`
+  (priority 2), plus `excludeMatches` for the miner killer. Invalid entries are skipped.
+- **Permissions**: `tabs` dropped (host permissions already expose `tab.url`); `webNavigation` not needed,
+  inline kills are cleared on `tabs.onUpdated` `status: "loading"`.
+- **`gecko.id`**: `xd4rker@gmail.com` (AMO listing `minerblock-origin`, 1.2.17resigned1). Only the
+  listing owner can publish an update under it.
+- `minerkill.js` dispatches a string `detail` (survives Firefox Xrays); `content.js` still accepts the
+  old `{minerUrl}` object.
+
+- A page opened in the second or so after install can miss the miner killer, because
+  `registerContentScripts` hasn't finished yet. The Firefox test waits 1.5 s after install.
+
+Test browsers: the Firefox tests expect Firefox and geckodriver in `~/.cache/minerblock-test`
+(`ff161/`, `ff128/`, `bin/geckodriver`; override with `FIREFOX_BIN` / `GECKODRIVER`), from
+archive.mozilla.org and the geckodriver GitHub releases.
+
+Still open: `web-ext lint`, filter list refresh, a Firefox background-restart test.
+
 ## Why
 
 Chrome no longer runs Manifest V2 extensions. In Chrome for Testing 159, MinerBlock 1.2.18 does not load
