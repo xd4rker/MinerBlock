@@ -18,7 +18,6 @@
   "webExt": {
     "sourceDir": ".",
     "ignoreFiles": [
-      "docs",
       "scripts",
       "test",
       "package.json",
