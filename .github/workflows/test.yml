@@ -24,6 +24,21 @@ jobs:
           node-version: 24
       - run: npm test
 
+  lint:
+    name: web-ext lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Fails on errors only. Expected warnings: Chrome-only APIs behind
+      # feature checks, the ignored service_worker key, keys newer than
+      # Firefox 128, and miner names in the blocklist (COINMINER_USAGE_DETECTED).
+      - run: npm run lint
+
   chromium:
     name: Chromium end-to-end
     runs-on: ubuntu-latest

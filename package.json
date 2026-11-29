@@ -8,9 +8,23 @@
     "build:rules": "node scripts/build-rules.mjs",
     "test": "node scripts/build-rules.mjs --check && node --test test/unit/*.test.mjs",
     "test:browser": "node test/browser/chromium.mjs",
-    "test:firefox": "node test/browser/firefox.mjs"
+    "test:firefox": "node test/browser/firefox.mjs",
+    "lint": "web-ext lint"
   },
   "devDependencies": {
-    "playwright": "^1.65.1"
+    "playwright": "^1.65.1",
+    "web-ext": "^10.8.0"
+  },
+  "webExt": {
+    "sourceDir": ".",
+    "ignoreFiles": [
+      "docs",
+      "scripts",
+      "test",
+      "package.json",
+      "package-lock.json",
+      "_metadata",
+      "README.md"
+    ]
   }
 }
