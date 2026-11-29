@@ -274,7 +274,23 @@ async function handleMessage(message, sender) {
 
 // --- Listeners: registered synchronously at top level. ---
 
+// Settings written by older versions: fix them up once.
+async function migrateSettings() {
+	let settings = await utils.getSettings();
+	let list = utils.normalizeWhiteList(settings['mbWhiteList']);
+	if(JSON.stringify(list) !== JSON.stringify(settings['mbWhiteList'])) {
+		await utils.setOption('mbWhiteList', list);
+	}
+}
+
 chrome.runtime.onInstalled.addListener(async function(details) {
+	if(details.reason === 'update') {
+		try {
+			await migrateSettings();
+		} catch(e) {
+			console.error('[MinerBlock] settings migration failed', e);
+		}
+	}
 	await applyState();
 	if(details.reason === 'install' && !(await hasHostAccess())) {
 		// Firefox MV3 lets the user withhold host permissions; without them

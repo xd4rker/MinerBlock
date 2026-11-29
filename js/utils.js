@@ -86,6 +86,23 @@
             }
         },
 
+        // Lowercased, trimmed, without blanks or duplicates. The MV2 options
+        // page stored whitelist domains as typed ("www.Example.com"), while
+        // lookups use the lowercase domain of the tab.
+        normalizeWhiteList: function(list) {
+            if(!Array.isArray(list)) {
+                return [];
+            }
+            let out = [];
+            list.forEach(function(d) {
+                d = String(d).trim().toLowerCase();
+                if(d.length && out.indexOf(d) === -1) {
+                    out.push(d);
+                }
+            });
+            return out;
+        },
+
         isSpecialTab(tab) {
             return !tab.url || /^((chrome:)|(chrome\-extension:)|(moz\-extension:)|(about:)|(file:)|(blob:)|(data:)|(edge:)|(opera:))/.test(tab.url);
         },

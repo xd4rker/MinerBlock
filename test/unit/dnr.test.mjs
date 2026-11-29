@@ -65,3 +65,12 @@ test('user filters accepted by utils.isValidFilter convert', () => {
         dnr.filterToCondition(f);
     }
 });
+
+test('normalizeWhiteList lowercases, trims and de-duplicates MV2 entries', () => {
+    require('../../js/utils.js');
+    const { normalizeWhiteList } = globalThis.utils;
+    assert.deepEqual(normalizeWhiteList(['www.Example.com', ' kept.org ', 'www.example.com', '', 'KEPT.org']),
+        ['www.example.com', 'kept.org']);
+    assert.deepEqual(normalizeWhiteList(null), []);
+    assert.deepEqual(normalizeWhiteList(['a.org']), ['a.org']);
+});
