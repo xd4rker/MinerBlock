@@ -1,0 +1,29 @@
+{
+  "name": "minerblock",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Blocks cryptocurrency miners all over the web.",
+  "license": "MIT",
+  "scripts": {
+    "build:rules": "node scripts/build-rules.mjs",
+    "test": "node scripts/build-rules.mjs --check && node --test test/unit/*.test.mjs",
+    "test:browser": "node test/browser/chromium.mjs",
+    "test:firefox": "node test/browser/firefox.mjs",
+    "lint": "web-ext lint"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1",
+    "web-ext": "^10.8.0"
+  },
+  "webExt": {
+    "sourceDir": ".",
+    "ignoreFiles": [
+      "scripts",
+      "test",
+      "package.json",
+      "package-lock.json",
+      "_metadata",
+      "README.md"
+    ]
+  }
+}

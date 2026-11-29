@@ -1,38 +1,56 @@
 {
-	"manifest_version": 2,
+	"manifest_version": 3,
 	"name": "minerBlock",
 	"description": "Blocks cryptocurrency miners all over the web.",
-	"version": "1.2.18",
+	"version": "2.0.0",
 	"options_page": "options.html",
 	"background": {
-		"scripts": ["js/utils.js", "js/background.js"],
-		"persistent": true
+		"service_worker": "js/background.js",
+		"scripts": ["js/utils.js", "js/dnr.js", "js/background.js"]
 	},
 	"content_scripts": [
 		{
-		"matches": ["http://*/*", "https://*/*"],
-		"js": ["js/content.js"],
-		"run_at": "document_start"
+			"matches": ["http://*/*", "https://*/*"],
+			"js": ["js/content.js"],
+			"run_at": "document_start"
 		}
 	],
+	"declarative_net_request": {
+		"rule_resources": [
+			{
+				"id": "filters",
+				"enabled": true,
+				"path": "rules/filters.json"
+			}
+		]
+	},
 	"icons": {
 		"19": "icons/icon.png",
 		"48": "icons/icon_48.png",
 		"128": "icons/icon_128.png"
 	},
-	"browser_action": {
+	"action": {
 		"default_icon": "icons/icon.png",
-		"icons": [ "icons/icon.png" ],
 		"default_popup": "popup.html"
 	},
 	"permissions": [
 		"storage",
-		"tabs",
-		"webRequest",
-		"webRequestBlocking",
+		"scripting",
+		"declarativeNetRequest",
+		"declarativeNetRequestFeedback",
+		"webRequest"
+	],
+	"host_permissions": [
 		"<all_urls>"
 	],
-	"web_accessible_resources": [
-		"js/minerkill.js"
-	]
+	"minimum_chrome_version": "121",
+	"browser_specific_settings": {
+		"gecko": {
+			"id": "xd4rker@gmail.com",
+			"strict_min_version": "128.0",
+			"data_collection_permissions": {
+				"required": ["none"]
+			}
+		}
+	}
 }

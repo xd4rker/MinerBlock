@@ -1,0 +1,94 @@
+name: Tests
+
+on:
+  push:
+    branches: [master, dev, mv3-port]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Unit tests + rules up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm test
+
+  lint:
+    name: web-ext lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Fails on errors only. Expected warnings: Chrome-only APIs behind
+      # feature checks, the ignored service_worker key, keys newer than
+      # Firefox 128, and miner names in the blocklist (COINMINER_USAGE_DETECTED).
+      - run: npm run lint
+
+  chromium:
+    name: Chromium end-to-end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+
+  firefox:
+    name: Firefox ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: stable
+            browser: firefox-stable
+            args: ''
+          - name: ESR 128 (minimum)
+            browser: firefox-esr
+            args: ''
+          - name: update from MV2 (master)
+            browser: firefox-stable
+            args: --migrate origin/master
+          - name: MV2 baseline (master)
+            browser: firefox-stable
+            args: --mv2 origin/master
+            informational: true
+    # The MV2 baseline documents the old build's behaviour; it must not block merges.
+    continue-on-error: ${{ matrix.informational == true }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # --migrate / --mv2 read master with git archive
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/minerblock-test
+          key: test-browsers-${{ hashFiles('scripts/get-test-browsers.sh') }}
+      - run: sh scripts/get-test-browsers.sh
+      - name: Run
+        shell: bash
+        env:
+          BROWSER_DIR: ${{ matrix.browser }}
+          ARGS: ${{ matrix.args }}
+        run: FIREFOX_BIN="$HOME/.cache/minerblock-test/$BROWSER_DIR/firefox/firefox" node test/browser/firefox.mjs $ARGS

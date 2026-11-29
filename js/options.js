@@ -2,26 +2,24 @@
 
     'use strict';
     
-    var utils,
-        selectElement;
+    var selectElement;
 
     function loopEls(className, callback) {
         Array.prototype.forEach.call(document.getElementsByClassName(className), callback);
     }
 
-    function initOptionPage() {
+    async function initOptionPage() {
 
-        utils = chrome.extension.getBackgroundPage().utils;
         selectElement = document.getElementById('mbWhiteList');
 
         toggleTab(document.getElementsByClassName('tablinks')[0], 0);
         loopEls('tablinks', addTabClickListener);
 
+        let settings = await utils.getSettings();
+
         loopEls('opt', function(e) {
 
-            utils.getOption(e.id, function(value) {
-                updateOption(e, value);
-            });
+            updateOption(e, settings[e.id]);
 
             if(e.tagName === 'INPUT' && e.getAttribute('type') === 'checkbox') {
                 e.addEventListener('click', toggleCheckBox);
@@ -41,50 +39,69 @@
             }
 
         });
+
+        initHostAccess();
     }
 
-    function removeWhiteListDomain() {
+    // Firefox MV3 lets users withhold host permissions. Without them the
+    // miner killer is not injected and host-based rules may not apply.
+    async function initHostAccess() {
+        let origins = {origins: ['http://*/*', 'https://*/*']};
+        let banner = document.getElementById('mbHostAccess');
+        let granted;
+        try {
+            granted = await chrome.permissions.contains(origins);
+        } catch(e) {
+            granted = true;
+        }
+        banner.style.display = granted ? 'none' : '';
+        document.getElementById('mbHostAccessGrant').addEventListener('click', async function() {
+            if(await chrome.permissions.request(origins)) {
+                banner.style.display = 'none';
+            }
+        });
+    }
+
+    async function removeWhiteListDomain() {
         if(selectElement.selectedIndex !== -1) {
-            utils.getOption('mbWhiteList', function(value) {
-                value.splice(selectElement.selectedIndex, 1);
-                utils.setOption('mbWhiteList', value, function() {
-                    populateSelect(selectElement, value);
-                    notifyBackground();
-                });
-            });
+            let value = await utils.getOption('mbWhiteList');
+            value.splice(selectElement.selectedIndex, 1);
+            await utils.setOption('mbWhiteList', value);
+            populateSelect(selectElement, value);
         }
     }
 
-    function addWhiteListDomain() {
+    async function addWhiteListDomain() {
         let wdomainEl = document.getElementById('mbWhiteListDomain');
         let wdomainText = wdomainEl.value.trim();
 
         if(wdomainText.length) {
-            utils.getOption('mbWhiteList', function(value) {
+            let value = await utils.getOption('mbWhiteList');
 
-                if(value === null) {
-                    value = [];
-                }
+            if(!Array.isArray(value)) {
+                value = [];
+            }
 
-                wdomainText = utils.getDomain(wdomainText);
+            wdomainText = utils.getDomain(wdomainText).toLowerCase();
 
-                let isUrlwListed = utils.checkWhiteList(wdomainText, value);
-                if(isUrlwListed) {
-                    return;
-                }
+            if(!mbDnr.isValidDomain(wdomainText)) {
+                wdomainEl.style.borderColor = '#d86161';
+                return;
+            }
+            wdomainEl.style.borderColor = '';
 
-                value.push(wdomainText);
-                utils.setOption('mbWhiteList', value, function() {
-                    wdomainEl.value = '';
-                    populateSelect(selectElement, value);
-                    notifyBackground();
-                });
+            if(utils.checkWhiteList(wdomainText, value)) {
+                return;
+            }
 
-            });
+            value.push(wdomainText);
+            await utils.setOption('mbWhiteList', value);
+            wdomainEl.value = '';
+            populateSelect(selectElement, value);
         }
     }
 
-    function saveUserFilters() {
+    async function saveUserFilters() {
         let flistElement = document.getElementById('mbUserFilters'),
             dlist;
 
@@ -96,7 +113,7 @@
             dlist = utils.cleanArray(flistElement.value.split('\n'));
             let prop;
             for(prop in dlist) {
-                if(!utils.isValidFilter(dlist[prop])) {
+                if(!isConvertibleFilter(dlist[prop])) {
                     flistElement.style.borderColor = '#d86161';
                     return;
                 }
@@ -106,17 +123,26 @@
             let dfs = utils.getDefaultSettings();
             dlist = dfs['mbUserFilters'];
         }
-        utils.setOption('mbUserFilters', dlist, function() {
-            flistElement.style.borderColor = '#98af63';
-            notifyBackground();
-        });
+        await utils.setOption('mbUserFilters', dlist);
+        flistElement.style.borderColor = '#98af63';
     }
 
-    function toggleCheckBox(e) {
+    function isConvertibleFilter(filter) {
+        if(!utils.isValidFilter(filter)) {
+            return false;
+        }
+        try {
+            mbDnr.filterToCondition(filter);
+            return true;
+        } catch(e) {
+            return false;
+        }
+    }
+
+    // The background script reacts to storage.onChanged; no message needed.
+    async function toggleCheckBox(e) {
         let targetElement = e.target;
-        utils.setOption(targetElement.id, targetElement.checked, function() {
-            notifyBackground();
-        });
+        await utils.setOption(targetElement.id, targetElement.checked);
     }
 
     function populateSelect(e, value) {
@@ -135,7 +161,7 @@
             e.checked = value;
 
         } else if(e.tagName === 'TEXTAREA') {
-            if(value !== null) {
+            if(Array.isArray(value)) {
                 e.value = value.join('\n');
             }
 
@@ -174,10 +200,6 @@
             toggleContainers(elIndex);
 
         });
-    }
-
-    function notifyBackground() {
-        chrome.runtime.sendMessage({action: 'optionUpdated'}, utils.noop);
     }
 
     initOptionPage();
