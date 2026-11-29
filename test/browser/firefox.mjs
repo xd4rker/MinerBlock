@@ -96,6 +96,8 @@ const session = await wd('POST', '/session', {
             'network.dns.localDomains': HOSTS.join(','),
             'extensions.webextensions.uuids': JSON.stringify({ [ADDON_ID]: uuid }),
             'network.proxy.type': 0,
+            // Lets the test open the real toolbar popup with action.openPopup().
+            'extensions.openPopupWithoutUserGesture.enabled': true,
         },
     } } },
 });
@@ -182,8 +184,16 @@ const driver = {
         await toExt();
         return { stopped };
     },
-    ext: run,
-    openExt: (path) => go(base + path),
+    // Always in the extension tab (selectSite / visit may have left another selected).
+    async ext(body, ...args) {
+        await toExt();
+        return run(body, ...args);
+    },
+    async openExt(path) {
+        await toExt();
+        return go(base + path);
+    },
+    selectSite: toSite,
 };
 
 const what = legacyDir ? `update ${legacyDir} -> working tree` : `MV${MV} build from ${extDir === repo ? 'working tree' : extDir}`;

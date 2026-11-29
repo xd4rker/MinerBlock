@@ -7,6 +7,8 @@
 //   ext(body, ...args)          run an async function body in the extension tab;
 //                               `api` is browser.* (Firefox) or chrome.*, `args` the args
 //   openExt(path)               load an extension page in the extension tab
+//   selectSite()                optional: make the site tab the active tab, like a user
+//                               would before clicking the toolbar icon
 //   restartBackground()         optional: stop the background so it restarts
 //   restartBrowser()            optional: restart the browser, same profile
 //
@@ -89,7 +91,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
                      api.runtime.sendMessage({ action: 'optionUpdated' }).catch(() => {}); // MV2 only`, patch);
         await sleep(700);
     }
-    const siteTab = () => d.ext(`const t = (await api.tabs.query({})).find((t) => t.url.startsWith(args[0]));
+    const siteTab = () => d.ext(`const t = (await api.tabs.query({})).find((t) => (t.url || t.pendingUrl || '').startsWith(args[0]));
                                  return t && { id: t.id, url: t.url };`, site);
     async function send(action) {
         const tab = await siteTab();
@@ -105,7 +107,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
             await new Promise((r) => setTimeout(r, 500)); // let the page's own init finish first
             const query = api.tabs.query.bind(api.tabs); // chrome.tabs === browser.tabs in Firefox MV3
             chrome.tabs.query = (info, cb) => {
-                const p = query({}).then((ts) => ts.filter((t) => t.url.startsWith(args[0])));
+                const p = query({}).then((ts) => ts.filter((t) => (t.url || t.pendingUrl || '').startsWith(args[0])));
                 if (cb) p.then(cb);
                 return p;
             };
@@ -221,6 +223,57 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         await d.openExt('options.html');
     });
 
+    await step('real toolbar popup shows the active site\'s blocked list', async () => {
+        await visit();
+        // The extension tab schedules action.openPopup() and reads the opened
+        // popup through extension.getViews(); meanwhile the site tab becomes
+        // the active tab. Switching tabs closes a popup, so the result is
+        // stored and read afterwards.
+        await d.ext(`
+            await api.storage.session.remove('popupProbe');
+            setTimeout(async () => {
+                let result;
+                try {
+                    await api.action.openPopup();
+                    await new Promise((r) => setTimeout(r, 1500));
+                    const views = api.extension.getViews({ type: 'popup' });
+                    const doc = views[0] && views[0].document;
+                    result = doc ? {
+                        views: views.length,
+                        url: views[0].location.pathname,
+                        num: doc.getElementById('blockedNum').textContent,
+                        rows: [...doc.querySelectorAll('#blockedDomains td')].map((t) => t.textContent),
+                        buttons: ['startButton', 'pauseButton', 'addWlist', 'removeWlist']
+                            .filter((id) => doc.getElementById(id).style.display !== 'none'),
+                        width: doc.documentElement.scrollWidth,
+                    } : { views: views.length };
+                } catch (e) {
+                    result = { error: String(e) };
+                }
+                await api.storage.session.set({ popupProbe: result });
+            }, 1000);`);
+        await d.selectSite();
+        let probe;
+        for (let i = 0; i < 20 && !probe; i++) {
+            await sleep(500);
+            // Reading storage from the site tab's perspective would need the
+            // extension tab; poll after the popup had its time.
+            if (i >= 7) {
+                probe = (await d.ext(`return api.storage.session.get('popupProbe');`)).popupProbe;
+            }
+        }
+        assert.ok(probe, 'popup probe did not report');
+        assert.ok(!probe.error, 'openPopup failed: ' + probe.error);
+        assert.equal(probe.views, 1, 'no popup view open: ' + JSON.stringify(probe));
+        assert.equal(probe.url, '/popup.html');
+        for (const e of ['coinhive.min.js', 'coinhive.com', 'CoinHive (inline)']) {
+            assert.ok(probe.rows.includes(e), `missing "${e}": ${JSON.stringify(probe)}`);
+        }
+        assert.equal(Number(probe.num), probe.rows.length);
+        assert.deepEqual(probe.buttons, ['pauseButton', 'addWlist']);
+        await d.openExt('options.html');
+    }, { mv: 3, needs: 'selectSite' });
+
     await step('options: invalid user filter is rejected and not saved', async () => {
         await d.openExt('options.html');
         const out = await d.ext(`
@@ -325,13 +378,60 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         await assertBlocking('bundled filters did not come back');
     });
 
-    await step('show count off clears the badge (manual badge)', async () => {
-        await setSettings({ mbShowCount: false });
+    // Clicks the "Show count" checkbox on the options page; resolves to its state.
+    async function clickShowCount() {
+        await d.openExt('options.html');
+        await d.ext(`document.getElementById('mbShowCount').click();`);
+        await sleep(700);
+        return d.ext(`return document.getElementById('mbShowCount').checked;`);
+    }
+
+    await step('options: "Show count" checkbox saves the setting and survives reload', async () => {
+        await d.openExt('options.html');
+        assert.equal(await d.ext(`return document.getElementById('mbShowCount').checked;`), true);
+        assert.equal(await clickShowCount(), false);
+        assert.equal((await settings()).mbShowCount, false);
+        await d.openExt('options.html');
+        assert.equal(await d.ext(`return document.getElementById('mbShowCount').checked;`), false, 'not shown after reload');
+        assert.equal(await clickShowCount(), true);
+        assert.equal((await settings()).mbShowCount, true);
+    });
+
+    await step('options: "MinerBlock filters" checkbox reflects the setting (disabled in the UI)', async () => {
+        await d.openExt('options.html');
+        assert.deepEqual(await d.ext(`const e = document.getElementById('mbFilters');
+                                      return { checked: e.checked, disabled: e.disabled };`),
+            { checked: true, disabled: true });
+    });
+
+    await step('show count off clears the badge, on brings it back (manual badge)', async () => {
+        await clickShowCount(); // off
         await visit();
         const tab = await siteTab();
-        assert.equal(await d.ext(`return api.action.getBadgeText({ tabId: args[0] });`, tab.id), '');
-        await setSettings({ mbShowCount: true });
+        const badge = () => d.ext(`return api.action.getBadgeText({ tabId: args[0] });`, tab.id);
+        assert.equal(await badge(), '');
+        await clickShowCount(); // on
+        await visit();
+        assert.notEqual(await badge(), '');
     }, { mv: 3, needs: 'manualBadge' });
+
+    await step('popup: Settings button opens the options page', async () => {
+        // Counted from an options page: the popup page has a patched tabs.query.
+        const count = () => d.ext(`return (await api.tabs.query({}))
+            .filter((t) => (t.url || t.pendingUrl || '').endsWith('/options.html')).length;`);
+        await d.openExt('options.html');
+        const before = await count(); // this tab
+        await openPopup(); // this tab becomes popup.html, so no options page is open
+        await click('settingsBtn');
+        await sleep(1000);
+        await d.openExt('options.html');
+        assert.equal(await count(), before + 1, 'options page not opened');
+        await d.ext(`const me = await api.tabs.getCurrent();
+                     const tabs = (await api.tabs.query({}))
+                         .filter((t) => t.id !== me.id && (t.url || t.pendingUrl || '').endsWith('/options.html'));
+                     await api.tabs.remove(tabs.map((t) => t.id));`);
+        await sleep(300);
+    });
 
     await step('background restart: blocking and state survive', async () => {
         await d.restartBackground();

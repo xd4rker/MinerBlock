@@ -57,6 +57,9 @@ const driver = {
     async openExt(path) {
         await extPage.goto(`chrome-extension://${extId}/${path}`);
     },
+    async selectSite() {
+        await sitePage.bringToFront();
+    },
     async restartBackground() {
         const cdp = await context.newCDPSession(sitePage);
         await cdp.send('ServiceWorker.enable');
