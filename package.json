@@ -6,6 +6,10 @@
   "license": "MIT",
   "scripts": {
     "build:rules": "node scripts/build-rules.mjs",
-    "test": "node scripts/build-rules.mjs --check && node --test test/unit/*.test.mjs"
+    "test": "node scripts/build-rules.mjs --check && node --test test/unit/*.test.mjs",
+    "test:browser": "node test/browser/chromium.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
   }
 }
