@@ -68,7 +68,9 @@
     async function getBlockedLabels(tabId, settings) {
         let labels = [];
 
-        try {
+        // Firefox has no getMatchedRules; the background records its blocked
+        // requests in storage.session together with the inline kills.
+        if(typeof chrome.declarativeNetRequest.getMatchedRules === 'function') try {
             let [matched, index] = await Promise.all([
                 chrome.declarativeNetRequest.getMatchedRules({tabId: tabId}),
                 fetch(chrome.runtime.getURL('rules/filters-index.json')).then(function(r) { return r.json(); })

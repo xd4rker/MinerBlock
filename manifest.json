@@ -37,7 +37,8 @@
 		"storage",
 		"scripting",
 		"declarativeNetRequest",
-		"declarativeNetRequestFeedback"
+		"declarativeNetRequestFeedback",
+		"webRequest"
 	],
 	"host_permissions": [
 		"<all_urls>"

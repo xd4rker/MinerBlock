@@ -9,6 +9,9 @@ if (typeof importScripts === 'function' && typeof utils === 'undefined') {
 var pauseIcon = 'icons/icon_off.png',
 	startIcon = 'icons/icon.png',
 	MINERKILL_ID = 'minerkill',
+	// Chrome reports blocked requests itself (getMatchedRules, badge count);
+	// Firefox does not.
+	HAS_MATCHED_RULES = typeof chrome.declarativeNetRequest.getMatchedRules === 'function',
 	HAS_ACTION_COUNT = typeof chrome.declarativeNetRequest.setExtensionActionOptions === 'function',
 	PAGE_MATCHES = ['http://*/*', 'https://*/*'];
 
@@ -108,6 +111,12 @@ async function applyBadge(running, settings) {
 	let show = running && settings['mbShowCount'] !== false;
 	if(HAS_ACTION_COUNT) {
 		await chrome.declarativeNetRequest.setExtensionActionOptions({displayActionCountAsBadgeText: show});
+	} else if(!show) {
+		// Manual badge (Firefox): clear the per-tab counts.
+		let tabs = await chrome.tabs.query({});
+		await Promise.all(tabs.map(function(t) {
+			return chrome.action.setBadgeText({tabId: t.id, text: ''});
+		}));
 	}
 	if(chrome.action.setBadgeBackgroundColor) {
 		await chrome.action.setBadgeBackgroundColor({color: [200, 0, 0, 255]});
@@ -125,6 +134,7 @@ async function applyStateNow() {
 	await applyMinerKill(running, settings);
 	await applyBadge(running, settings);
 	await chrome.action.setIcon({path: running ? startIcon : pauseIcon});
+	activeMatchers = null;
 	return settings;
 }
 
@@ -167,7 +177,8 @@ function tabKey(tabId) {
 	return 'tab:' + tabId;
 }
 
-// Per-tab labels the browser can't report itself (inline kills).
+// Per-tab labels the browser can't report itself: inline kills everywhere,
+// and in Firefox also the blocked requests (see onRequestError).
 // Serialised, since concurrent read-modify-write calls would drop labels.
 var labelQueue = Promise.resolve();
 function addTabLabel(tabId, label) {
@@ -180,11 +191,62 @@ function addTabLabel(tabId, label) {
 		}
 		labels.push(label);
 		await chrome.storage.session.set({[key]: labels});
+
+		if(!HAS_ACTION_COUNT && (await utils.getOption('mbShowCount')) !== false) {
+			await chrome.action.setBadgeText({tabId: tabId, text: String(labels.length)});
+		}
 	});
 	labelQueue = run.catch(function(e) {
 		console.warn('[MinerBlock] could not record', label, e);
 	});
 	return run;
+}
+
+// Firefox has no getMatchedRules / built-in badge count, and its
+// testMatchOutcome needs a hidden pref. Requests that declarativeNetRequest
+// blocked fail with NS_ERROR_ABORT, so match those (rare) failed requests
+// against our own enabled rules here.
+var activeMatchers = null;
+
+async function loadMatchers() {
+	let matchers = [];
+	let add = function(rule, label) {
+		if(label && rule.action.type === 'block') {
+			matchers.push({label: label, test: mbDnr.compileCondition(rule.condition)});
+		}
+	};
+
+	let enabled = await chrome.declarativeNetRequest.getEnabledRulesets();
+	if(enabled.indexOf(mbDnr.STATIC_RULESET_ID) > -1) {
+		let [rules, labels] = await Promise.all(['rules/filters.json', 'rules/filters-index.json'].map(async function(path) {
+			let res = await fetch(chrome.runtime.getURL(path));
+			return res.json();
+		}));
+		rules.forEach(function(rule) { add(rule, labels[rule.id]); });
+	}
+
+	let filters = (await utils.getOption('mbUserFilters')) || [];
+	(await chrome.declarativeNetRequest.getDynamicRules()).forEach(function(rule) {
+		if(rule.id >= mbDnr.USER_RULE_MIN && rule.id <= mbDnr.USER_RULE_MAX) {
+			let filter = filters[rule.id - mbDnr.USER_RULE_MIN];
+			add(rule, filter && mbDnr.filterLabel(filter));
+		}
+	});
+	return matchers;
+}
+
+async function onRequestError(details) {
+	if(details.tabId < 0 || details.error !== 'NS_ERROR_ABORT') {
+		return;
+	}
+	activeMatchers = activeMatchers || loadMatchers();
+	let matchers = await activeMatchers;
+	for(let m of matchers) {
+		if(m.test(details.url, details.type)) {
+			await addTabLabel(details.tabId, m.label);
+			return;
+		}
+	}
 }
 
 async function handleMessage(message, sender) {
@@ -252,3 +314,11 @@ chrome.tabs.onUpdated.addListener(function(tabId, changeInfo) {
 chrome.tabs.onRemoved.addListener(function(tabId) {
 	chrome.storage.session.remove(tabKey(tabId));
 });
+
+if(!HAS_MATCHED_RULES && chrome.webRequest) {
+	chrome.webRequest.onErrorOccurred.addListener(function(details) {
+		onRequestError(details).catch(function(e) {
+			console.warn('[MinerBlock] could not match failed request', e);
+		});
+	}, {urls: ['<all_urls>']});
+}
