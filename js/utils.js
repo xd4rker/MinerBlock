@@ -1,4 +1,4 @@
-(function (window) {
+(function (root) {
 
     'use strict';
 
@@ -7,7 +7,7 @@
         noop: function() {},
 
         getDefaultSettings: function() {
-        
+
             let dfSettings = {};
             dfSettings['mbShowCount'] = true;
             dfSettings['mbShowAlert'] = false;
@@ -19,57 +19,42 @@
             return dfSettings;
         },
 
-        getSettings: function(callback) {
-            let self = this;
-            chrome.storage.local.get('mbSettings', function(res) {
-                if((Object.keys(res).length) === 0) {
-                    res = self.getDefaultSettings();
-                    self.setSettings(res);
-                    callback(res);
-                } else {
-                    callback(res.mbSettings);
-                }
-            });
-
+        // Resolves to the stored settings, with defaults filled in for
+        // missing keys. Writes the defaults on first run.
+        getSettings: async function() {
+            let res = await chrome.storage.local.get('mbSettings');
+            if(!res.mbSettings) {
+                let settings = this.getDefaultSettings();
+                await this.setSettings(settings);
+                return settings;
+            }
+            return Object.assign(this.getDefaultSettings(), res.mbSettings);
         },
 
-        setSettings: function(settings, callback) {
-            callback = (callback === undefined) ? this.noop : callback;
-            chrome.storage.local.set({'mbSettings' : settings}, callback);
+        setSettings: function(settings) {
+            return chrome.storage.local.set({'mbSettings' : settings});
         },
 
-        clearSettings: function(callback) {
-            callback = (callback === undefined) ? this.noop : callback;
-            chrome.storage.local.clear(callback);
+        clearSettings: function() {
+            return chrome.storage.local.clear();
         },
 
-        setOption: function(option, value, callback) {
-            let self = this;
-            this.getSettings(function(res) {
-                res[option] = value;
-                self.setSettings(res, callback);
-            });
+        setOption: async function(option, value) {
+            let settings = await this.getSettings();
+            settings[option] = value;
+            await this.setSettings(settings);
+            return settings;
         },
 
-        getOption: function(option, callback) {
-            let self = this;
-            this.getSettings(function(res) {
-                if(typeof(res[option]) === 'undefined') {
-                    let dfSettings = self.getDefaultSettings();
-                    res[option] = dfSettings[option];
-                    self.setOption(option, dfSettings[option], function() {
-                        callback(dfSettings[option]);
-                    });
-                } else {
-                    callback(res[option]);
-                }
-            });
+        getOption: async function(option) {
+            let settings = await this.getSettings();
+            return settings[option];
         },
 
         cleanArray: function(arr) {
             return arr.map(function(e){
                 return e.trim();
-            }).filter(function(str) { 
+            }).filter(function(str) {
                 return /^[^#]\S/.test(str);
             });
         },
@@ -84,7 +69,7 @@
 
         getRootDomain: function(url) {
             let domain = this.getDomain(url);
-            
+
             if(/^(?!0)(?!.*\.$)((1?\d?\d|25[0-5]|2[0-4]\d)(\.|$)){4}$/.test(domain) === true) {
                 return domain;
             }
@@ -94,7 +79,7 @@
         },
 
         checkWhiteList: function(url, array) {
-            if(array === null) {
+            if(!Array.isArray(array)) {
                 return false;
             } else {
                 return (array.indexOf(url) > -1);
@@ -102,11 +87,11 @@
         },
 
         isSpecialTab(tab) {
-            return /^((chrome:)|(chrome\-extension:)|(moz\-extension:)|(about:)|(file:)|(blob:)|(data:))/.test(tab.url);
+            return !tab.url || /^((chrome:)|(chrome\-extension:)|(moz\-extension:)|(about:)|(file:)|(blob:)|(data:)|(edge:)|(opera:))/.test(tab.url);
         },
 
     };
 
-    window.utils = utils;
+    root.utils = utils;
 
-}(window));
+}(globalThis));

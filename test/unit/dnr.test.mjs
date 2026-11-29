@@ -57,3 +57,11 @@ test('rejects filters that cannot be expressed', () => {
     assert.throws(() => dnr.filterToCondition('*://*/*'));
     assert.throws(() => dnr.filterToCondition('ftp://x.org/*'));
 });
+
+test('user filters accepted by utils.isValidFilter convert', () => {
+    require('../../js/utils.js');
+    for (const f of ['*://*.domain.com/*', '*://*.domain.com/path*', 'wss://pool.example/*']) {
+        assert.ok(globalThis.utils.isValidFilter(f));
+        dnr.filterToCondition(f);
+    }
+});

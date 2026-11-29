@@ -1,258 +1,254 @@
 'use strict';
 
+// Chrome runs this file as a service worker; Firefox loads it as an event page
+// after utils.js and dnr.js (manifest "background.scripts").
+if (typeof importScripts === 'function' && typeof utils === 'undefined') {
+	importScripts('/js/utils.js', '/js/dnr.js');
+}
+
 var pauseIcon = 'icons/icon_off.png',
 	startIcon = 'icons/icon.png',
-	mbTabs = {},
-	mbwTabs = [],
-	urls = [],
-	currentTabId,
-	mbSettings;
+	MINERKILL_ID = 'minerkill',
+	HAS_ACTION_COUNT = typeof chrome.declarativeNetRequest.setExtensionActionOptions === 'function',
+	PAGE_MATCHES = ['http://*/*', 'https://*/*'];
 
-function HTTPGetText(url, handleReqListener, handleReqError) {
-	var oReq = new XMLHttpRequest();
-	oReq.onload = handleReqListener;  
-	oReq.onerror = handleReqError;
-	oReq.open('get', url, true);
-	oReq.send();
+// Nothing in here is a source of truth: the worker can be stopped at any time.
+// Settings live in storage.local, per-tab inline kills in storage.session.
+
+function escapeRegex(str) {
+	return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function handleReqListener() {
-	let data = this.responseText;
+function whitelistDomains(settings) {
+	return (settings['mbWhiteList'] || [])
+		.map(function(d) { return String(d).toLowerCase(); })
+		.filter(mbDnr.isValidDomain);
 }
 
-function handleReqError(err) {
-	console.log('Error: ', err);
-}
+function buildDynamicRules(settings) {
+	let rules = [];
 
-function initBackground() {
-
-	updateSettings(function(value) {
-		initListeners(value['mbRunStatus']);
+	(settings['mbUserFilters'] || []).forEach(function(filter, i) {
+		let id = mbDnr.USER_RULE_MIN + i;
+		if(id > mbDnr.USER_RULE_MAX) {
+			return;
+		}
+		try {
+			rules.push(mbDnr.filterToRule(filter, id, 1));
+		} catch(e) {
+			console.warn('[MinerBlock] skipping user filter', filter, e.message);
+		}
 	});
-}
 
-function updateSettings(callback) {
-	utils.getSettings(function(value) {
-		mbSettings = value;
-
-		HTTPGetText(chrome.runtime.getURL('assets/filters.txt'), function() {
-
-			if(mbSettings['mbFilters']) {
-				let data = this.responseText;
-				data = data.split('\n');
-				data = utils.cleanArray(data);
-				urls = urls.concat(data);
+	// A whitelisted top-level page gets nothing blocked, like the MV2
+	// whitelisted-tab behaviour. Exact host, same as the old domain check.
+	whitelistDomains(settings).forEach(function(domain, i) {
+		let id = mbDnr.WHITELIST_RULE_MIN + i;
+		if(id > mbDnr.WHITELIST_RULE_MAX) {
+			return;
+		}
+		rules.push({
+			id: id,
+			priority: 2,
+			action: {type: 'allowAllRequests'},
+			condition: {
+				regexFilter: '^https?://' + escapeRegex(domain) + '(:[0-9]+)?/',
+				resourceTypes: ['main_frame']
 			}
-			urls = urls.concat(mbSettings['mbUserFilters']);
+		});
+	});
 
-			callback(value);
+	return rules;
+}
 
-		}, handleReqError);
-		
+async function applyRulesets(enabled) {
+	let current = await chrome.declarativeNetRequest.getEnabledRulesets();
+	let isEnabled = current.indexOf(mbDnr.STATIC_RULESET_ID) > -1;
+	if(enabled === isEnabled) {
+		return;
+	}
+	await chrome.declarativeNetRequest.updateEnabledRulesets(enabled
+		? {enableRulesetIds: [mbDnr.STATIC_RULESET_ID]}
+		: {disableRulesetIds: [mbDnr.STATIC_RULESET_ID]});
+}
+
+async function applyDynamicRules(rules) {
+	let existing = await chrome.declarativeNetRequest.getDynamicRules();
+	await chrome.declarativeNetRequest.updateDynamicRules({
+		removeRuleIds: existing.map(function(r) { return r.id; }),
+		addRules: rules
 	});
 }
 
-function updateIcon(status, ctabId) {
-	let icon = (status === true) ? startIcon : pauseIcon;
-	if(ctabId === undefined) {
-		chrome.browserAction.setIcon({path: icon});
-	} else {
-		chrome.browserAction.setIcon({path: icon, tabId: ctabId});
+async function applyMinerKill(running, settings) {
+	let registered = await chrome.scripting.getRegisteredContentScripts({ids: [MINERKILL_ID]});
+	if(registered.length) {
+		await chrome.scripting.unregisterContentScripts({ids: [MINERKILL_ID]});
 	}
-
-}
-
-function changeMbStatus(status) {
-	initListeners(status);
-	mbSettings['mbRunStatus'] = status;
-	utils.setOption('mbRunStatus', status, utils.noop);
-}
-
-function addwList(url) {
-	let isUrlwListed = utils.checkWhiteList(url, mbSettings['mbWhiteList']);
-
-	if(isUrlwListed) {
+	if(!running) {
 		return;
 	}
 
-	if(mbSettings['mbWhiteList'] === null) {
-		mbSettings['mbWhiteList'] = [];
+	let script = {
+		id: MINERKILL_ID,
+		js: ['js/minerkill.js'],
+		matches: PAGE_MATCHES,
+		runAt: 'document_idle',
+		world: 'MAIN',
+		allFrames: false
+	};
+	let exclude = whitelistDomains(settings).map(function(d) { return '*://' + d + '/*'; });
+	if(exclude.length) {
+		script.excludeMatches = exclude;
 	}
-
-	mbSettings['mbWhiteList'].push(url);
-
-	utils.setOption('mbWhiteList', mbSettings['mbWhiteList'], utils.noop);
-
+	await chrome.scripting.registerContentScripts([script]);
 }
 
-function removewList(url) {
-	let isUrlwListed = utils.checkWhiteList(url, mbSettings['mbWhiteList']);
-	
-	if(!isUrlwListed) {
+async function applyBadge(running, settings) {
+	let show = running && settings['mbShowCount'] !== false;
+	if(HAS_ACTION_COUNT) {
+		await chrome.declarativeNetRequest.setExtensionActionOptions({displayActionCountAsBadgeText: show});
+	}
+	if(chrome.action.setBadgeBackgroundColor) {
+		await chrome.action.setBadgeBackgroundColor({color: [200, 0, 0, 255]});
+	}
+}
+
+// Brings the browser in line with the stored settings. Idempotent, so it
+// is safe to call on install, on startup and on every settings change.
+async function applyStateNow() {
+	let settings = await utils.getSettings();
+	let running = settings['mbRunStatus'] !== false;
+
+	await applyRulesets(running && settings['mbFilters'] !== false);
+	await applyDynamicRules(running ? buildDynamicRules(settings) : []);
+	await applyMinerKill(running, settings);
+	await applyBadge(running, settings);
+	await chrome.action.setIcon({path: running ? startIcon : pauseIcon});
+	return settings;
+}
+
+// Serialise calls: overlapping updateDynamicRules / registerContentScripts
+// calls would fight over the same rule and script IDs.
+var applyQueue = Promise.resolve();
+function applyState() {
+	let run = applyQueue.then(applyStateNow);
+	applyQueue = run.catch(function(e) {
+		console.error('[MinerBlock] applyState failed', e);
+	});
+	return run;
+}
+
+async function hasHostAccess() {
+	try {
+		return await chrome.permissions.contains({origins: PAGE_MATCHES});
+	} catch(e) {
+		return true;
+	}
+}
+
+async function setWhiteListed(url, listed) {
+	let domain = utils.getDomain(url).toLowerCase();
+	let settings = await utils.getSettings();
+	let list = Array.isArray(settings['mbWhiteList']) ? settings['mbWhiteList'] : [];
+	let index = list.indexOf(domain);
+
+	if(listed && index < 0) {
+		list.push(domain);
+	} else if(!listed && index > -1) {
+		list.splice(index, 1);
+	} else {
 		return;
 	}
-
-	let urlIndex = mbSettings['mbWhiteList'].indexOf(url);
-
-	if(urlIndex > -1) {
-		mbSettings['mbWhiteList'].splice(urlIndex, 1);
-		utils.setOption('mbWhiteList', mbSettings['mbWhiteList'], utils.noop);
-	}
-
+	await utils.setOption('mbWhiteList', list);
 }
 
-function updateBadge(mcount, tabId) {
-	chrome.browserAction.setBadgeBackgroundColor({
-		color: (mcount == 0) ? [16, 201, 33, 100] : [200, 0, 0, 100],
-		tabId: tabId
+function tabKey(tabId) {
+	return 'tab:' + tabId;
+}
+
+// Per-tab labels the browser can't report itself (inline kills).
+// Serialised, since concurrent read-modify-write calls would drop labels.
+var labelQueue = Promise.resolve();
+function addTabLabel(tabId, label) {
+	let run = labelQueue.then(async function() {
+		let key = tabKey(tabId);
+		let res = await chrome.storage.session.get(key);
+		let labels = res[key] || [];
+		if(labels.indexOf(label) > -1) {
+			return;
+		}
+		labels.push(label);
+		await chrome.storage.session.set({[key]: labels});
 	});
-
-	chrome.browserAction.setBadgeText({
-	    text: String(mcount),
-	    tabId: tabId
+	labelQueue = run.catch(function(e) {
+		console.warn('[MinerBlock] could not record', label, e);
 	});
+	return run;
 }
 
-function addmbTab(tabId, rootDomain) {
-	if(tabId in mbTabs) {
-		if(mbTabs[tabId].indexOf(rootDomain) === -1) {
-			mbTabs[tabId].push(rootDomain);
-		}
+async function handleMessage(message, sender) {
+	switch(message && message.action) {
+		case 'mbPause':
+		case 'mbStart':
+			await utils.setOption('mbRunStatus', message.action === 'mbStart');
+			await applyState();
+			return {ok: true};
 
-	} else {
-		mbTabs[tabId] = [rootDomain];
-	}
-}
+		case 'addWlist':
+		case 'removeWlist':
+			await setWhiteListed(message.url, message.action === 'addWlist');
+			await applyState();
+			return {ok: true};
 
-function handleOnUpdatedListener(tabId, changeInfo, tab) {
-
-	let tabwIndex = mbwTabs.indexOf(tabId);
-
-	if(changeInfo && changeInfo.url) {
-
-		if(tabId in mbTabs) {
-			delete mbTabs[tabId];
-		}
-
-		let isUrlwListed = utils.checkWhiteList(utils.getDomain(changeInfo.url), mbSettings['mbWhiteList']);
-		if(isUrlwListed) {
-			if(tabwIndex < 0) {
-				mbwTabs.push(tabId);
+		case 'minerBlockedFromContent':
+			if(sender.tab && typeof message.minerUrl === 'string') {
+				await addTabLabel(sender.tab.id, message.minerUrl.slice(0, 100));
 			}
-		} else {
-			if(tabwIndex > -1) {
-				mbwTabs.splice(tabwIndex, 1);
-			}
-		}
+			return {ok: true};
 	}
+	return undefined;
 }
 
-function handleOnRemovedListener(tabId) {
-	if(tabId in mbTabs) {
-		delete mbTabs[tabId];
+// --- Listeners: registered synchronously at top level. ---
+
+chrome.runtime.onInstalled.addListener(async function(details) {
+	await applyState();
+	if(details.reason === 'install' && !(await hasHostAccess())) {
+		// Firefox MV3 lets the user withhold host permissions; without them
+		// neither the miner killer nor host matching works.
+		chrome.runtime.openOptionsPage();
 	}
-}
-
-function handleOnBeforeRequest(details) {
-
-	if(details.tabId === -1 || mbwTabs.indexOf(details.tabId) > -1) {
-		return {cancel: false};
-	}
-
-	let rootDomain = utils.getRootDomain(details.url);
-	if(details.tabId in mbTabs) {
-		if(mbTabs[details.tabId].indexOf(rootDomain) === -1) {
-			mbTabs[details.tabId].push(rootDomain);
-		}
-
-	} else {
-		mbTabs[details.tabId] = [rootDomain];
-	}
-
-	if(mbSettings['mbShowCount']) {
-		updateBadge(mbTabs[details.tabId].length, details.tabId);
-	}
-
-	return {cancel: true};
-}
-
-function initListeners(stat) {
-
-	if(urls.length === 0) {
-		return;
-	}
-
-	if(chrome.tabs.onUpdated.hasListener(handleOnUpdatedListener)) {
-		chrome.tabs.onUpdated.removeListener(handleOnUpdatedListener);
-	}
-
-	if(chrome.tabs.onRemoved.hasListener(handleOnRemovedListener)) {
-		chrome.tabs.onRemoved.removeListener(handleOnRemovedListener);
-	}
-
-	if(chrome.webRequest.onBeforeRequest.hasListener(handleOnBeforeRequest)) {
-		chrome.webRequest.onBeforeRequest.removeListener(handleOnBeforeRequest);
-	}
-
-	if(stat == true) {
-		chrome.tabs.onUpdated.addListener(handleOnUpdatedListener);
-		chrome.tabs.onRemoved.addListener(handleOnRemovedListener);
-		chrome.webRequest.onBeforeRequest.addListener(handleOnBeforeRequest, {urls: urls}, ['blocking']);
-	}
-}
-
-chrome.runtime.onMessage.addListener(function(message, sender, sendResponse) {
-    if(message.action == 'mbPause') {
-        changeMbStatus(false);
-
-    } else if(message.action == 'mbStart') {
-    	changeMbStatus(true);
-    
-    } else if(message.action == 'addWlist') {
-    	let domain = utils.getDomain(message.tab.url);
-    	addwList(domain);
-
-		if(message.tab.id in mbTabs) {
-			delete mbTabs[message.tab.id];
-		}
-
-		let tabwIndex = mbwTabs.indexOf(message.tab.id);
-		if(tabwIndex < 0) {
-			mbwTabs.push(message.tab.id);
-		}
-
-    } else if(message.action == 'removeWlist') {
-    	let domain = utils.getDomain(message.tab.url);
-    	removewList(domain);
-
-		let tabwIndex = mbwTabs.indexOf(message.tab.id);
-		if(tabwIndex > -1) {
-			mbwTabs.splice(tabwIndex, 1);
-		}
-
-    } else if(message.action == 'optionUpdated') {
-    	urls = [];
-		mbwTabs = [];
-		initBackground();
-
-    } else if(message.action == 'minerBlockedFromContent') {
-
-    	addmbTab(sender.tab.id, message.minerUrl);
-
-		if(mbSettings['mbShowCount']) {
-			updateBadge(mbTabs[sender.tab.id].length, sender.tab.id);
-		}
-
-    } else if(message.action == 'getmKillStatus') {
-    	if(mbSettings['mbRunStatus'] === false) {
-    		sendResponse({mKillStatus: false});
-
-    	} else {
-    		let isUrlwListed = utils.checkWhiteList(utils.getDomain(message.url), mbSettings['mbWhiteList']);
-    		sendResponse({mKillStatus: !isUrlwListed});
-    	}
-    }
-
 });
 
-initBackground();
+chrome.runtime.onStartup.addListener(function() {
+	applyState();
+});
+
+chrome.storage.onChanged.addListener(function(changes, area) {
+	if(area === 'local' && changes.mbSettings) {
+		applyState();
+	}
+});
+
+chrome.runtime.onMessage.addListener(function(message, sender, sendResponse) {
+	let pending = handleMessage(message, sender);
+	pending.then(function(res) {
+		sendResponse(res);
+	}, function(e) {
+		console.error('[MinerBlock]', e);
+		sendResponse({ok: false, error: String(e)});
+	});
+	return true;
+});
+
+chrome.tabs.onUpdated.addListener(function(tabId, changeInfo) {
+	// A new top-level document: forget the previous page's labels.
+	if(changeInfo.status === 'loading') {
+		chrome.storage.session.remove(tabKey(tabId));
+	}
+});
+
+chrome.tabs.onRemoved.addListener(function(tabId) {
+	chrome.storage.session.remove(tabKey(tabId));
+});

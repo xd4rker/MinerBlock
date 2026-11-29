@@ -1,110 +1,118 @@
 (function () {
 
     'use strict';
-    
-    var utils;
 
-    function initPopupPage() {
-        utils = chrome.extension.getBackgroundPage().utils;
+    var dnr = globalThis.mbDnr;
 
-        initWhiteListBtnStatus();
+    async function getActiveTab() {
+        let tabs = await chrome.tabs.query({active: true, currentWindow: true});
+        return tabs && tabs[0];
+    }
 
-        document.getElementById('startButton').addEventListener('click', function (e) {
-            chrome.runtime.sendMessage({action: 'mbStart'}, utils.noop);
-            chrome.extension.getBackgroundPage().updateIcon(true);
+    function send(action, extra) {
+        return chrome.runtime.sendMessage(Object.assign({action: action}, extra || {}));
+    }
+
+    async function initPopupPage() {
+        let [ctab, settings] = await Promise.all([getActiveTab(), utils.getSettings()]);
+
+        document.getElementById('startButton').addEventListener('click', async function () {
+            await send('mbStart');
             chrome.tabs.reload();
             window.close();
         });
 
-        document.getElementById('pauseButton').addEventListener('click', function (e) {
-            chrome.runtime.sendMessage({action: 'mbPause'}, utils.noop);
-            chrome.extension.getBackgroundPage().updateIcon(false);
+        document.getElementById('pauseButton').addEventListener('click', async function () {
+            await send('mbPause');
             chrome.tabs.reload();
             window.close();
         });
 
-        document.getElementById('settingsBtn').addEventListener('click', function (e) {
+        document.getElementById('settingsBtn').addEventListener('click', function () {
             chrome.runtime.openOptionsPage();
             window.close();
         });
 
-        document.getElementById('addWlist').addEventListener('click', function (e) {
-            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-                if(!tabs) {
-                    return;
-                }
-                let ctab = tabs[0];
-                if(utils.isSpecialTab(ctab)) {
-                    return;
-                }
-                chrome.runtime.sendMessage({action: 'addWlist', tab : ctab}, utils.noop);
-                chrome.tabs.reload(ctab.tabId);
-                window.close();
-            });
-        });
-
-        document.getElementById('removeWlist').addEventListener('click', function (e) {
-            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-                if(!tabs) {
-                    return;
-                }
-                let ctab = tabs[0];
-                chrome.runtime.sendMessage({action: 'removeWlist', tab : ctab}, utils.noop);
-                chrome.tabs.reload(ctab.tabId);
-                window.close();
-            });
-        });
-
-    }
-
-    function initWhiteListBtnStatus() {
-        chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-            if(!tabs) {
+        document.getElementById('addWlist').addEventListener('click', async function () {
+            if(!ctab || utils.isSpecialTab(ctab)) {
                 return;
             }
-            let ctab = tabs[0];
-            let domain = utils.getDomain(ctab.url);
-            let wlistStatus = utils.checkWhiteList(domain, chrome.extension.getBackgroundPage().mbSettings['mbWhiteList']);
-
-            if(wlistStatus) {
-                setWlistStatus(true);
-                
-            } else {
-                setWlistStatus(false);
-                initSuspendBtn(ctab.id);
-            }
+            await send('addWlist', {url: ctab.url});
+            chrome.tabs.reload(ctab.id);
+            window.close();
         });
+
+        document.getElementById('removeWlist').addEventListener('click', async function () {
+            if(!ctab || !ctab.url) {
+                return;
+            }
+            await send('removeWlist', {url: ctab.url});
+            chrome.tabs.reload(ctab.id);
+            window.close();
+        });
+
+        let wlisted = !!ctab && !!ctab.url &&
+            utils.checkWhiteList(utils.getDomain(ctab.url).toLowerCase(), settings['mbWhiteList']);
+        setWlistStatus(wlisted);
+
+        if(!wlisted) {
+            setBtnStatus(settings['mbRunStatus'] !== false);
+            if(ctab) {
+                showBlocked(await getBlockedLabels(ctab.id, settings));
+            }
+        }
     }
 
-    function initSuspendBtn(tabId) {
-        utils.getOption('mbRunStatus', function(value) {
-            setBtnStatus(value);
-            chrome.extension.getBackgroundPage().updateIcon(value);
-            initBlockCount(tabId);
-        });
-    }
+    // Labels (domains or filter fragments) of the rules that matched in this
+    // tab, plus the inline miners the content script reported.
+    async function getBlockedLabels(tabId, settings) {
+        let labels = [];
 
-    function initBlockCount(tabId) {
-        let mbTabstmp = chrome.extension.getBackgroundPage().mbTabs;
+        try {
+            let [matched, index] = await Promise.all([
+                chrome.declarativeNetRequest.getMatchedRules({tabId: tabId}),
+                fetch(chrome.runtime.getURL('rules/filters-index.json')).then(function(r) { return r.json(); })
+            ]);
+            let userFilters = settings['mbUserFilters'] || [];
 
-        if(tabId in mbTabstmp) {
-            document.getElementById('blockedNum').innerText = mbTabstmp[tabId].length;
-            let prop,
-                trEl,
-                tdEl,
-                tableEl = document.getElementById('blockedDomains');
-
-            for(prop in mbTabstmp[tabId]) {
-                trEl = document.createElement('tr');
-                tdEl = document.createElement('td');
-                tdEl.innerText = mbTabstmp[tabId][prop];
-                trEl.appendChild(tdEl);
-                tableEl.appendChild(trEl);
-            }
-        } else {
-            document.getElementById('blockedNum').innerText = 0;
+            matched.rulesMatchedInfo.forEach(function(info) {
+                let rule = info.rule, label;
+                if(rule.rulesetId === dnr.STATIC_RULESET_ID) {
+                    label = index[rule.ruleId];
+                } else if(rule.ruleId >= dnr.USER_RULE_MIN && rule.ruleId <= dnr.USER_RULE_MAX) {
+                    let filter = userFilters[rule.ruleId - dnr.USER_RULE_MIN];
+                    label = filter && dnr.filterLabel(filter);
+                }
+                if(label) {
+                    labels.push(label);
+                }
+            });
+        } catch(e) {
+            // getMatchedRules is rate-limited in Chrome; show what we have.
+            console.warn('[MinerBlock] getMatchedRules failed', e);
         }
 
+        try {
+            let key = 'tab:' + tabId;
+            let res = await chrome.storage.session.get(key);
+            labels = labels.concat(res[key] || []);
+        } catch(e) {
+            console.warn('[MinerBlock] storage.session unavailable', e);
+        }
+
+        return labels.filter(function(l, i) { return labels.indexOf(l) === i; });
+    }
+
+    function showBlocked(labels) {
+        document.getElementById('blockedNum').innerText = labels.length;
+        let tableEl = document.getElementById('blockedDomains');
+        labels.forEach(function(label) {
+            let trEl = document.createElement('tr');
+            let tdEl = document.createElement('td');
+            tdEl.innerText = label;
+            trEl.appendChild(tdEl);
+            tableEl.appendChild(trEl);
+        });
     }
 
     function setWlistStatus(status) {
@@ -117,10 +125,6 @@
         document.getElementById('pauseButton').style.display = (status === true) ? '' : 'none';
         document.getElementById('startButton').style.display = (status === true) ? 'none' : '';
         document.getElementById('hidePs').style.display = (status === true) ? '' : 'none';
-    }
-
-    function loopEls(className, callback) {
-        Array.prototype.forEach.call(document.getElementsByClassName(className), callback);
     }
 
     document.addEventListener('DOMContentLoaded', function () {
