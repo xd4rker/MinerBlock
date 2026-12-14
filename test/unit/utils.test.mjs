@@ -47,7 +47,7 @@ test('normalizeWhiteList lowercases, trims and de-duplicates MV2 entries', () =>
 });
 
 test('removed helpers stay removed', () => {
-    for (const name of ['noop', 'clearSettings', 'getRootDomain']) {
+    for (const name of ['noop', 'clearSettings', 'getRootDomain', 'cleanArray', 'isValidFilter']) {
         assert.equal(utils[name], undefined, name);
     }
     assert.deepEqual(Object.keys(utils.getDefaultSettings()).sort(),

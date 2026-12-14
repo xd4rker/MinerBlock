@@ -42,8 +42,15 @@
 			<input type="checkbox" id="mbFilters" class="opt" value="1" disabled>
 			<label for="mbFilters"><a href="assets/filters.txt" target="_blank">MinerBlock filters</a></label><br>
 
+			<div id="mbFilterErrors" class="filter-errors" style="display: none;">
+				<p>These filters could not be applied and are not active:</p>
+				<ul id="mbFilterErrorsList"></ul>
+				<button class="btn" id="mbFilterErrorsDismiss"><i class="fa fa-times" aria-hidden="true"></i>&nbsp Dismiss</button>
+			</div>
+
 			<p>One filter per line. Make sure it matches one of the following patterns : <code>*://*.domain.com/*</code> or <code>*://*.domain.com/path*</code></p>
 			<textarea rows="10" id="mbUserFilters" class="opt"></textarea>
+			<ul id="mbUserFiltersErrors" class="filter-line-errors" style="display: none;"></ul>
 
 			<button class="btn" id="mbUserFiltersSave"><i class="fa fa-floppy-o" aria-hidden="true"></i>&nbsp Save</button>
 
@@ -70,7 +77,7 @@
 		<div class="tab-cnt">
 
 			<p>
-				<h3>MinerBlock v2.0.0</h3>
+				<h3 id="mbVersion">MinerBlock</h3>
 				Please email your feedback to cryptominedev@gmail.com.
 				<ul>
 					<li><a href="https://github.com/xd4rker/MinerBlock/releases" target="_blank">Changelog</a></li>

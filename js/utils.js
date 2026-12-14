@@ -49,18 +49,6 @@
             return settings[option];
         },
 
-        cleanArray: function(arr) {
-            return arr.map(function(e){
-                return e.trim();
-            }).filter(function(str) {
-                return /^[^#]\S/.test(str);
-            });
-        },
-
-        isValidFilter: function(filter) {
-            return /^.*:\/\/.*\/.*?\*$/.test(filter);
-        },
-
         // Lowercase host of a URL: no port, no userinfo, IPv6 literals in
         // brackets. A bare host typed in the options page ("domain.com",
         // "www.domain.com/x") is returned as its first path-less part.
