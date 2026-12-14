@@ -23,7 +23,12 @@
       "package.json",
       "package-lock.json",
       "_metadata",
-      "README.md"
+      "README.md",
+      ".github",
+      ".gitignore",
+      "docs",
+      "web-ext-artifacts",
+      "local"
     ]
   }
 }
