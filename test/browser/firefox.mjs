@@ -165,16 +165,19 @@ if (legacyDir) {
 await install(extDir);
 
 const MV = mvOf(extDir);
-const hasMatchedRules = MV === 3 && await (async () => {
+const [hasMatchedRules, hasActionCount] = MV === 3 ? await (async () => {
     await go(base + 'options.html');
-    return run(`return typeof api.declarativeNetRequest.getMatchedRules === 'function';`);
-})();
+    return run(`return [typeof api.declarativeNetRequest.getMatchedRules === 'function',
+                        typeof api.declarativeNetRequest.setExtensionActionOptions === 'function'];`);
+})() : [false, false];
 
 const driver = {
     name: 'Firefox',
     mv: MV,
-    // Firefox lacks getMatchedRules; the extension keeps its own badge count.
-    manualBadge: MV === 3 && !hasMatchedRules,
+    // Firefox lacks setExtensionActionOptions; the extension keeps its own
+    // badge count (and lists blocked requests without getMatchedRules).
+    manualBadge: MV === 3 && !hasActionCount,
+    actionCount: MV === 3 && hasActionCount,
     async visit(url) {
         await toSite();
         await go('about:blank');
@@ -198,8 +201,8 @@ const driver = {
 
 const what = legacyDir ? `update ${legacyDir} -> working tree` : `MV${MV} build from ${extDir === repo ? 'working tree' : extDir}`;
 console.log(`Firefox ${browserVersion}, ${what}\n`);
-if (MV === 3 && hasMatchedRules) {
-    console.log('note: this Firefox has getMatchedRules; the webRequest fallback may no longer be needed\n');
+if (MV === 3 && (hasMatchedRules || hasActionCount)) {
+    console.log(`note: this Firefox has ${[hasMatchedRules && 'getMatchedRules', hasActionCount && 'setExtensionActionOptions'].filter(Boolean).join(' and ')}; the webRequest fallback may no longer be needed\n`);
 }
 
 const { failures, skipped } = legacyDir

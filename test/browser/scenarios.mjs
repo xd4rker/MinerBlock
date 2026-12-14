@@ -17,6 +17,17 @@
 
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const dnr = createRequire(import.meta.url)('../../js/dnr.js');
+const utils = createRequire(import.meta.url)('../../js/utils.js');
+
+// Our converter accepts this filter; Chrome's regex engine refuses the
+// compiled rule (memoryLimitExceeded), which makes updateDynamicRules reject
+// the whole batch. Steps that need a browser-rejected filter use it and are
+// skipped in a browser that accepts it.
+export const TOO_BIG = '*://*.x.test/' + 'a*'.repeat(400);
+const KNOWN_INLINE = utils.INLINE_LABELS;
 
 // Evaluated in the site page after a visit: which fake inline miners were
 // stopped (stopped = CoinHive, the one most checks look at).
@@ -33,6 +44,7 @@ export const MINER_STATE = `({
 export const HOSTS = [
     'site.test', 'other.test', 'frame.test', 'coinhive.com', 'cdn.userblocked.test',
     'webminerpool.com', 'pool.webminerpool.com',
+    'xn--mnchen-3ya.de', // münchen.de, for the IDN user filter
 ];
 
 export async function startServer() {
@@ -67,6 +79,16 @@ export async function startServer() {
   new WebSocket('ws://site.test:${port}/relay?proxy=ws://pool.example');
   new WebSocket('ws://site.test:${port}/chat');
 </script>`,
+        // Dispatches the miner killer's DOM event with made-up labels; the
+        // background must accept only the three real inline labels.
+        '/spam': () => `<!doctype html><title>spam</title>
+<script>
+  for (let i = 0; i < 200; i++) document.dispatchEvent(new CustomEvent('minerBlocked', { detail: 'forged ' + i }));
+  for (const l of ${JSON.stringify(KNOWN_INLINE)}) document.dispatchEvent(new CustomEvent('minerBlocked', { detail: l }));
+</script>`,
+        // A script from an IDN host, blocked by the user filter "*://*.münchen.de/*".
+        '/idn': () => `<!doctype html><title>idn</title>
+<script src="http://xn--mnchen-3ya.de:${port}/x.js"></script>`,
     };
     const server = createServer((req, res) => {
         hits.push(`http://${req.headers.host}${req.url}`);
@@ -117,7 +139,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
     }
     // Opens popup.html in the extension tab, as if opened on the site tab
     // (the popup reads the active tab, which here is itself).
-    async function openPopup() {
+    async function openPopup(prefix = site) {
         await d.openExt('popup.html');
         return d.ext(`
             await new Promise((r) => setTimeout(r, 500)); // let the page's own init finish first
@@ -145,7 +167,28 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
             const shown = (id) => document.getElementById(id).style.display !== 'none';
             return { errors, num: document.getElementById('blockedNum').textContent,
                      rows: [...document.querySelectorAll('#blockedDomains td')].map((t) => t.textContent),
-                     buttons: ['startButton', 'pauseButton', 'addWlist', 'removeWlist'].filter(shown) };`, site);
+                     buttons: ['startButton', 'pauseButton', 'addWlist', 'removeWlist'].filter(shown),
+                     version: (document.getElementById('version') || {}).textContent };`, prefix);
+    }
+    const message = (msg) => d.ext(`return api.runtime.sendMessage(args[0]);`, msg);
+    const badgeOf = (tabId) => d.ext(`return api.action.getBadgeText({ tabId: args[0] });`, tabId);
+    const filterErrors = () => d.ext(`return (await api.storage.local.get('mbFilterErrors')).mbFilterErrors || [];`);
+    const dynamicRuleIds = () => d.ext(`return (await api.declarativeNetRequest.getDynamicRules()).map((r) => r.id).sort((a, b) => a - b);`);
+    // Types a filter list into the options page and clicks Save.
+    async function saveFilters(text) {
+        await d.openExt('options.html');
+        return d.ext(`
+            document.querySelector('.filters-btn').click();
+            const ta = document.getElementById('mbUserFilters');
+            ta.value = args[0];
+            document.getElementById('mbUserFiltersSave').click();
+            await new Promise((r) => setTimeout(r, 1200));
+            const list = document.getElementById('mbUserFiltersErrors');
+            return { border: ta.style.borderColor,
+                     errors: list ? [...list.querySelectorAll('li')].map((li) => li.textContent) : [],
+                     saved: (await api.storage.local.get('mbSettings')).mbSettings.mbUserFilters,
+                     panel: [...document.querySelectorAll('#mbFilterErrorsList li')].map((li) => li.textContent),
+                     filterErrors: (await api.storage.local.get('mbFilterErrors')).mbFilterErrors || [] };`, text);
     }
     const click = (id) => d.ext(`document.getElementById(args[0]).click();`, id);
     // Blocking in its default state: static rules on, user filter set, not paused.
@@ -155,9 +198,9 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
             `${msg}: ${JSON.stringify(r)}`);
     }
 
-    async function step(name, fn, { mv, needs } = {}) {
+    async function step(name, fn, { mv, needs, skip } = {}) {
         if (onlyNames && !onlyNames.some((n) => name.includes(n))) return;
-        const why = mv && mv !== MV ? `MV${mv} only` : needs && !d[needs] ? `driver has no ${needs}` : null;
+        const why = mv && mv !== MV ? `MV${mv} only` : needs && !d[needs] ? `driver has no ${needs}` : skip || null;
         if (why) {
             skipped++;
             console.log(`skip ${name} (${why})`);
@@ -173,6 +216,23 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
     }
 
     await d.openExt('options.html');
+
+    // Does this browser refuse the oversized regex rule? Checked with a rule
+    // outside the extension's ID ranges, and with isRegexSupported.
+    const tooBigRegex = dnr.filterToCondition(TOO_BIG).regexFilter;
+    const browserRejectsTooBig = MV === 3 && await d.ext(`
+        try {
+            await api.declarativeNetRequest.updateDynamicRules({ addRules: [{ id: 999, priority: 1, action: { type: 'block' },
+                condition: { regexFilter: args[0] } }] });
+        } catch (e) { return true; }
+        await api.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [999] });
+        return false;`, tooBigRegex);
+    const regexCheckRejectsTooBig = MV === 3 && !(await d.ext(
+        `return (await api.declarativeNetRequest.isRegexSupported({ regex: args[0] })).isSupported;`, tooBigRegex));
+    const acceptsTooBig = !browserRejectsTooBig && 'this browser accepts the oversized regex';
+    if (MV === 3) {
+        console.log(`oversized regex: updateDynamicRules ${browserRejectsTooBig ? 'rejects' : 'accepts'}, isRegexSupported ${regexCheckRejectsTooBig ? 'rejects' : 'accepts'}\n`);
+    }
 
     await step('host permissions granted', async () => {
         assert.ok(await d.ext(`return api.permissions.contains({ origins: ['http://*/*', 'https://*/*'] });`));
@@ -239,6 +299,16 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.equal(s.badge, String(s.labels.length));
     }, { mv: 3, needs: 'manualBadge' });
 
+    await step('badge is empty on a whitelisted page (browser badge)', async () => {
+        await setSettings({ mbWhiteList: ['site.test'] });
+        await visit();
+        const tab = await siteTab();
+        assert.equal(await badgeOf(tab.id), '');
+        await setSettings({ mbWhiteList: [] });
+        await visit();
+        assert.notEqual(await badgeOf(tab.id), '');
+    }, { mv: 3, needs: 'actionCount' });
+
     await step('popup lists what was blocked on the tab', async () => {
         await visit();
         const out = await openPopup();
@@ -252,6 +322,45 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.deepEqual(out.buttons, ['pauseButton', 'addWlist']);
         await d.openExt('options.html');
     });
+
+    await step('page cannot forge inline labels', async () => {
+        await visit(srv.url('site.test', '/spam'));
+        const out = await openPopup();
+        assert.deepEqual(out.rows.filter((r) => !KNOWN_INLINE.includes(r)), [], 'forged labels listed: ' + out.rows.join(', '));
+        assert.ok(out.rows.length > 0 && out.rows.length <= 3, `rows: ${out.rows.join(', ')}`);
+        assert.equal(Number(out.num), out.rows.length);
+        if (d.manualBadge) {
+            const tab = await siteTab();
+            const badge = await badgeOf(tab.id);
+            assert.ok(badge !== '' && Number(badge) <= 3, 'badge ' + badge);
+        }
+        await d.openExt('options.html');
+    }, { mv: 3 });
+
+    await step('popup hides the whitelist buttons on unsupported hosts', async () => {
+        const ipv6 = `http://[::1]:${srv.port}/`;
+        const r = await visit(ipv6);
+        assert.ok(r.stopped, 'page did not load / minerkill did not run: ' + JSON.stringify(r));
+        const out = await openPopup(ipv6);
+        assert.deepEqual(out.buttons, ['pauseButton'], out.errors.join('; '));
+        await d.openExt('options.html');
+    }, { mv: 3 });
+
+    await step('whitelist message rejects unsupported hosts', async () => {
+        const before = (await settings()).mbWhiteList;
+        const reply = await message({ action: 'addWlist', url: `http://[::1]:${srv.port}/` });
+        assert.equal(reply && reply.ok, false, JSON.stringify(reply));
+        assert.deepEqual((await settings()).mbWhiteList, before);
+    }, { mv: 3 });
+
+    await step('popup and options page show the manifest version', async () => {
+        const version = await d.ext(`return api.runtime.getManifest().version;`);
+        assert.match(version, /^\d+\.\d+\.\d+$/);
+        const out = await openPopup();
+        assert.equal(out.version, 'Version ' + version);
+        await d.openExt('options.html');
+        assert.equal(await d.ext(`return document.getElementById('mbVersion').textContent;`), 'MinerBlock v' + version);
+    }, { mv: 3 });
 
     await step('real toolbar popup shows the active site\'s blocked list', async () => {
         await visit();
@@ -318,6 +427,41 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.deepEqual(out.saved, []);
     });
 
+    await step('options: every bad line is reported, nothing is saved', async () => {
+        const before = (await settings()).mbUserFilters;
+        const out = await saveFilters(['*://*.ok.test/*', '', '# comment', '*://*.ex ample.com/*', 'not a filter', TOO_BIG].join('\n'));
+        assert.match(out.border, /216, 97, 97|d86161/i, 'no error border');
+        const line = (n) => out.errors.find((e) => e.startsWith(`Line ${n}: `)) || '';
+        assert.ok(line(4).includes('*://*.ex ample.com/*') && line(4).includes('Unsupported host'), out.errors.join(' | '));
+        assert.ok(line(5).includes('not a filter') && line(5).includes('Unsupported filter'), out.errors.join(' | '));
+        assert.equal(line(1), '', 'valid line reported');
+        if (regexCheckRejectsTooBig) {
+            assert.ok(line(6).includes(d.name === 'Chromium' ? 'memoryLimitExceeded' : TOO_BIG.slice(0, 20)), out.errors.join(' | '));
+        }
+        assert.deepEqual(out.saved, before, 'saved despite errors');
+    }, { mv: 3 });
+
+    await step('options: a filter only the browser refuses is reported on save or in the panel', async () => {
+        const before = (await settings()).mbUserFilters;
+        const out = await saveFilters(TOO_BIG);
+        if (out.errors.length) {
+            // Refused by isRegexSupported before saving.
+            assert.deepEqual(out.saved, before);
+            assert.ok(out.errors[0].startsWith('Line 1: '), out.errors.join(' | '));
+            if (d.name === 'Chromium') assert.ok(out.errors[0].endsWith('memoryLimitExceeded'), out.errors[0]);
+        } else {
+            // Saved; the background could not install it and says so.
+            assert.deepEqual(out.saved, [TOO_BIG]);
+            assert.ok(out.filterErrors.some((e) => e.filter === TOO_BIG && e.source === 'runtime' && e.error), JSON.stringify(out.filterErrors));
+            assert.ok(out.panel.some((t) => t.includes(TOO_BIG.slice(0, 40))), 'panel rows: ' + out.panel.join(' | '));
+        }
+        // Saving a list without it clears its entry.
+        const restored = await saveFilters(before.join('\n'));
+        assert.deepEqual(restored.saved, before);
+        assert.deepEqual(restored.filterErrors.filter((e) => e.filter === TOO_BIG), []);
+        assert.deepEqual(restored.panel, []);
+    }, { mv: 3, skip: acceptsTooBig });
+
     await step('options: saved user filter blocks', async () => {
         await d.openExt('options.html');
         await d.ext(`document.querySelector('.filters-btn').click();
@@ -327,6 +471,19 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         await visit();
         assert.ok(!hit('userblocked.test'), 'user filtered host reached server');
     });
+
+    await step('options: IDN host is saved as typed and blocks its punycode form', async () => {
+        const before = (await settings()).mbUserFilters;
+        const out = await saveFilters([...before, '*://*.münchen.de/*'].join('\n'));
+        assert.deepEqual(out.errors, []);
+        assert.deepEqual(out.saved, [...before, '*://*.münchen.de/*']);
+        const urlFilters = await d.ext(`return (await api.declarativeNetRequest.getDynamicRules()).map((r) => r.condition.urlFilter).filter(Boolean);`);
+        assert.ok(urlFilters.includes('||xn--mnchen-3ya.de^'), urlFilters.join(', '));
+        await visit(srv.url('site.test', '/idn'));
+        assert.ok(!hit('xn--mnchen-3ya.de'), 'IDN host reached server');
+        const restored = await saveFilters(before.join('\n'));
+        assert.deepEqual(restored.saved, before);
+    }, { mv: 3 });
 
     await step('popup: whitelist button disables blocking for that exact site only', async () => {
         await visit();
@@ -377,6 +534,20 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         await assertBlocking('blocking did not return after removing the entry');
     });
 
+    await step('options: remove picks the selected domain, not its index', async () => {
+        await setSettings({ mbWhiteList: ['a.test', 'b.test'] });
+        await d.openExt('options.html');
+        await d.ext(`document.querySelector('.Whitelist-btn').click();`);
+        // The list changes behind the page's back (popup, another options page).
+        await setSettings({ mbWhiteList: ['z.test', 'a.test', 'b.test'] });
+        await d.ext(`const sel = document.getElementById('mbWhiteList');
+                     sel.selectedIndex = [...sel.options].findIndex((o) => o.textContent === 'b.test');
+                     document.getElementById('mbWhiteListRemove').click();`);
+        await sleep(800);
+        assert.deepEqual((await settings()).mbWhiteList, ['z.test', 'a.test']);
+        await setSettings({ mbWhiteList: [] });
+    }, { mv: 3 });
+
     await step('pause and resume (popup buttons)', async () => {
         await visit();
         await openPopup();
@@ -407,6 +578,33 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         await setSettings({ mbFilters: true });
         await assertBlocking('bundled filters did not come back');
     });
+
+    await step('a filter the browser rejects does not disable the rest', async () => {
+        // Written directly: the options page would refuse it.
+        await setSettings({ mbUserFilters: ['*://*.userblocked.test/*', TOO_BIG], mbWhiteList: ['other.test'] });
+        await sleep(500);
+        let r = await visit();
+        assert.ok(!hit('userblocked.test'), 'valid user filter not applied');
+        assert.ok(!hit('coinhive.com') && r.stopped, 'static rules / minerkill broken: ' + JSON.stringify(r));
+        r = await visit(srv.url('other.test'));
+        assert.ok(hit('coinhive.com') && !r.stopped, 'whitelist broken');
+        assert.deepEqual(await dynamicRuleIds(), [1000, 10000], 'bad rule skipped, the others installed');
+        const err = (await filterErrors()).find((e) => e.filter === TOO_BIG);
+        assert.ok(err && err.source === 'runtime' && err.error.length, JSON.stringify(await filterErrors()));
+
+        // Pause then resume with the bad filter still stored.
+        assert.deepEqual(await message({ action: 'mbPause' }), { ok: true });
+        await sleep(700);
+        r = await visit();
+        assert.ok(hit('coinhive.com') && hit('userblocked.test') && !r.stopped, 'not paused: ' + JSON.stringify(r));
+        assert.deepEqual(await message({ action: 'mbStart' }), { ok: true });
+        await sleep(700);
+        r = await visit();
+        assert.ok(!hit('coinhive.com') && !hit('userblocked.test') && r.stopped, 'not resumed: ' + JSON.stringify(r));
+
+        await setSettings({ mbUserFilters: ['*://*.userblocked.test/*'], mbWhiteList: [] });
+        await d.ext(`await api.storage.local.remove('mbFilterErrors');`);
+    }, { mv: 3, skip: acceptsTooBig });
 
     // Clicks the "Show count" checkbox on the options page; resolves to its state.
     async function clickShowCount() {
@@ -444,6 +642,18 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         await visit();
         assert.notEqual(await badge(), '');
     }, { mv: 3, needs: 'manualBadge' });
+
+    // Smoke check only: rules removed and re-added look the same afterwards.
+    // test/unit/background.test.mjs counts the writes.
+    await step('show count toggle rewrites no rules and no scripts', async () => {
+        const snapshot = () => d.ext(`return { rules: await api.declarativeNetRequest.getDynamicRules(),
+                                                scripts: await api.scripting.getRegisteredContentScripts() };`);
+        const before = await snapshot();
+        assert.ok(before.rules.length > 0 && before.scripts.length === 1, JSON.stringify(before));
+        await clickShowCount();
+        await clickShowCount();
+        assert.deepEqual(await snapshot(), before);
+    }, { mv: 3 });
 
     await step('popup: Settings button opens the options page', async () => {
         // Counted from an options page: the popup page has a patched tabs.query.
@@ -494,7 +704,8 @@ export const LEGACY_SETTINGS = {
     mbRunStatus: true,
     mbFilters: true,
     mbWhiteList: ['Other.Test', 'kept.org', 'other.test'],
-    mbUserFilters: ['*://*.userblocked.test/*'],
+    // 1.x accepted any "scheme://host/path*"; ftp cannot become a DNR rule.
+    mbUserFilters: ['*://*.userblocked.test/*', 'ftp://old.test/*'],
 };
 
 export async function runMigrationChecks(d, srv) {
@@ -513,9 +724,33 @@ export async function runMigrationChecks(d, srv) {
     await check('update keeps settings and normalises the whitelist', async () => {
         const s = (await d.ext(`return api.storage.local.get('mbSettings');`)).mbSettings;
         assert.deepEqual(s.mbWhiteList, ['other.test', 'kept.org']);
-        assert.deepEqual(s.mbUserFilters, LEGACY_SETTINGS.mbUserFilters);
+        assert.deepEqual(s.mbUserFilters, ['*://*.userblocked.test/*']);
         const shown = await d.ext(`return [...document.querySelectorAll('#mbWhiteList option')].map((o) => o.textContent);`);
         assert.deepEqual(shown, ['other.test', 'kept.org']);
+    });
+    await check('update moves unconvertible filters to mbFilterErrors and the options page shows them', async () => {
+        const errors = await d.ext(`return (await api.storage.local.get('mbFilterErrors')).mbFilterErrors;`);
+        assert.deepEqual(errors.map((e) => [e.filter, e.source]), [['ftp://old.test/*', 'update']]);
+        assert.match(errors[0].error, /Unsupported filter/);
+        await d.openExt('options.html');
+        const panel = await d.ext(`return { shown: document.getElementById('mbFilterErrors').style.display !== 'none',
+                                            rows: [...document.querySelectorAll('#mbFilterErrorsList li')].map((li) => li.textContent) };`);
+        assert.ok(panel.shown, 'panel hidden');
+        assert.ok(panel.rows.some((r) => r.includes('ftp://old.test/*')), panel.rows.join(' | '));
+    });
+    await check('saving the filter list keeps the migration notice until it is dismissed', async () => {
+        await d.ext(`document.querySelector('.filters-btn').click();
+                     document.getElementById('mbUserFilters').value = args[0];
+                     document.getElementById('mbUserFiltersSave').click();`, '*://*.userblocked.test/*\n*://*.unused.test/*');
+        await new Promise((r) => setTimeout(r, 1000));
+        const errors = () => d.ext(`return (await api.storage.local.get('mbFilterErrors')).mbFilterErrors;`);
+        const shown = () => d.ext(`return document.getElementById('mbFilterErrors').style.display !== 'none';`);
+        assert.deepEqual((await errors()).map((e) => [e.filter, e.source]), [['ftp://old.test/*', 'update']]);
+        assert.ok(await shown(), 'panel hidden after save');
+        await d.ext(`document.getElementById('mbFilterErrorsDismiss').click();`);
+        await new Promise((r) => setTimeout(r, 500));
+        assert.ok((await errors()) == null, 'notice not removed'); // WebDriver returns undefined as null
+        assert.ok(!(await shown()), 'panel shown after dismiss');
     });
     await check('migrated user filter and static filters block', async () => {
         const r = await visit(srv.url('site.test'));

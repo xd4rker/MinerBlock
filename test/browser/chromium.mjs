@@ -44,6 +44,8 @@ await launch();
 const driver = {
     name: 'Chromium',
     mv: 3,
+    // Chromium draws the badge count itself (setExtensionActionOptions).
+    actionCount: true,
     async visit(url) {
         await sitePage.goto('about:blank');
         await sitePage.goto(url);
