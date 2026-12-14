@@ -13,7 +13,9 @@ Version 2 is a Manifest V3 extension:
 - Chrome, Edge, Opera and other Chromium-based browsers: 121 or newer
 - Firefox: 128 or newer (needed for page-world content scripts). If Firefox has not granted access to all websites, the settings page shows a button to grant it.
 
-Request blocking uses `declarativeNetRequest`, so the badge shows the number of blocked *requests* on the current tab. The popup lists the blocked domains or filters, and the inline miners that were stopped.
+Request blocking uses `declarativeNetRequest`, so the badge shows the number of blocked *requests* on the current tab. The popup lists the blocked domains or filters, and the inline miners that were stopped. On Chromium the browser draws the badge itself and counts blocked requests only; inline miners that were stopped appear in the popup list but not in the badge number. On Firefox the extension counts both.
+
+The whitelist works per host name. Pages served from an IP literal such as `http://[::1]/` cannot be whitelisted, and the popup hides the whitelist buttons on them.
 
 # Development
 `assets/filters.txt` is the source of truth for the blocklist. After editing it, regenerate the static ruleset:

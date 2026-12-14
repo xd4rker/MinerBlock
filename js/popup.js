@@ -14,7 +14,16 @@
     }
 
     async function initPopupPage() {
+        document.getElementById('version').textContent = 'Version ' + chrome.runtime.getManifest().version;
+
         let [ctab, settings] = await Promise.all([getActiveTab(), utils.getSettings()]);
+
+        // The whitelist works on hosts the allow rules and the miner killer's
+        // exclude patterns can express; IPv6 literals and the like cannot be
+        // whitelisted, so the buttons are hidden for them.
+        let domain = ctab && !utils.isSpecialTab(ctab) ? utils.getDomain(ctab.url) : '';
+        let canWhitelist = dnr.isValidDomain(domain);
+        let wlisted = canWhitelist && utils.checkWhiteList(domain, settings['mbWhiteList']);
 
         document.getElementById('startButton').addEventListener('click', async function () {
             await send('mbStart');
@@ -33,27 +42,28 @@
             window.close();
         });
 
-        document.getElementById('addWlist').addEventListener('click', async function () {
-            if(!ctab || utils.isSpecialTab(ctab)) {
+        // The background refuses hosts it cannot whitelist ({ok: false});
+        // the page is only reloaded when the whitelist changed.
+        async function toggleWhitelist(action) {
+            if(!canWhitelist) {
                 return;
             }
-            await send('addWlist', {url: ctab.url});
-            chrome.tabs.reload(ctab.id);
-            window.close();
-        });
-
-        document.getElementById('removeWlist').addEventListener('click', async function () {
-            if(!ctab || !ctab.url) {
-                return;
+            let res = await send(action, {url: ctab.url});
+            if(res && res.ok) {
+                chrome.tabs.reload(ctab.id);
             }
-            await send('removeWlist', {url: ctab.url});
-            chrome.tabs.reload(ctab.id);
             window.close();
+        }
+
+        document.getElementById('addWlist').addEventListener('click', function () {
+            toggleWhitelist('addWlist');
         });
 
-        let wlisted = !!ctab && !!ctab.url &&
-            utils.checkWhiteList(utils.getDomain(ctab.url).toLowerCase(), settings['mbWhiteList']);
-        setWlistStatus(wlisted);
+        document.getElementById('removeWlist').addEventListener('click', function () {
+            toggleWhitelist('removeWlist');
+        });
+
+        setWlistStatus(!canWhitelist ? 'unavailable' : wlisted ? 'remove' : 'add');
 
         if(!wlisted) {
             setBtnStatus(settings['mbRunStatus'] !== false);
@@ -78,13 +88,7 @@
             let userFilters = settings['mbUserFilters'] || [];
 
             matched.rulesMatchedInfo.forEach(function(info) {
-                let rule = info.rule, label;
-                if(rule.rulesetId === dnr.STATIC_RULESET_ID) {
-                    label = index[rule.ruleId];
-                } else if(rule.ruleId >= dnr.USER_RULE_MIN && rule.ruleId <= dnr.USER_RULE_MAX) {
-                    let filter = userFilters[rule.ruleId - dnr.USER_RULE_MIN];
-                    label = filter && dnr.filterLabel(filter);
-                }
+                let label = dnr.ruleLabel(info.rule.rulesetId, info.rule.ruleId, index, userFilters);
                 if(label) {
                     labels.push(label);
                 }
@@ -117,10 +121,12 @@
         });
     }
 
-    function setWlistStatus(status) {
-        document.getElementById('addWlist').style.display = (status === true) ? 'none' : '';
-        document.getElementById('removeWlist').style.display = (status === true) ? '' : 'none';
-        document.getElementById('hideWl').style.display = (status === true) ? 'none' : '';
+    // 'add': offer to whitelist, 'remove': whitelisted, 'unavailable': the
+    // host cannot be whitelisted (special tab, IPv6 literal, ...).
+    function setWlistStatus(state) {
+        document.getElementById('addWlist').style.display = (state === 'add') ? '' : 'none';
+        document.getElementById('removeWlist').style.display = (state === 'remove') ? '' : 'none';
+        document.getElementById('hideWl').style.display = (state === 'remove') ? 'none' : '';
     }
 
     function setBtnStatus(status) {
