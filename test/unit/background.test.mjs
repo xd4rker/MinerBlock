@@ -36,7 +36,7 @@ function fakeChrome({ actionCount = true, fail = () => null, nullPadding = false
     const st = {
         local: {}, session: {},
         dynamicRules: [], enabledRulesets: ['filters'], scripts: [],
-        badge: {}, icon: null, actionOptions: null, tabs: [{ id: 1 }, { id: 2 }],
+        badge: {}, icon: null, actionOptions: null, displayCount: false, actionCount: {}, tabs: [{ id: 1 }, { id: 2 }],
     };
     const onChanged = event();
     // Resolves on a macrotask, like the real (IPC-backed) APIs, so that
@@ -92,7 +92,17 @@ function fakeChrome({ actionCount = true, fail = () => null, nullPadding = false
         }),
     };
     if (actionCount) {
-        dnr.setExtensionActionOptions = api('setExtensionActionOptions', (o) => { st.actionOptions = structuredClone(o); });
+        // Like Chrome: the per-tab count can only be adjusted while it is displayed.
+        dnr.setExtensionActionOptions = api('setExtensionActionOptions', (o) => {
+            if ('displayActionCountAsBadgeText' in o) {
+                st.actionOptions = structuredClone(o);
+                st.displayCount = o.displayActionCountAsBadgeText;
+            }
+            if (o.tabUpdate) {
+                if (!st.displayCount) throw new Error('Cannot increment action count unless displaying action count as badge text.');
+                st.actionCount[o.tabUpdate.tabId] = (st.actionCount[o.tabUpdate.tabId] || 0) + o.tabUpdate.increment;
+            }
+        });
     }
     const scripting = {
         getRegisteredContentScripts: api('getRegisteredContentScripts', ({ ids } = {}) =>
@@ -446,6 +456,7 @@ test('whitelist messages: unsupported hosts are refused without a write', async 
 
 test('inline labels: only the known labels, only from the top frame of a tab', async () => {
     const t = load({ settings: settingsWith({}) });
+    await t.ctx.applyState(); // count display on, as after install
     const send = (minerUrl, sender) => plain(t.ctx.handleMessage({ action: 'minerBlockedFromContent', minerUrl }, sender));
     const tab = { tab: { id: 5 }, frameId: 0 };
 
@@ -459,6 +470,43 @@ test('inline labels: only the known labels, only from the top frame of a tab', a
     assert.deepEqual(await send(['CoinHive (inline)'], tab), { ok: false }, 'not a string');
     assert.deepEqual(t.st.session['tab:5'], ['CoinHive (inline)', 'Mineralt (inline)']);
     assert.ok(t.logs.length === 0, 'dropped messages are not logged: ' + JSON.stringify(t.logs));
+});
+
+test('Chrome: an inline kill is added to the browser badge count, once per label', async () => {
+    const t = load({ actionCount: true, settings: settingsWith({}) });
+    await t.ctx.applyState();
+    const send = (minerUrl) => plain(t.ctx.handleMessage({ action: 'minerBlockedFromContent', minerUrl }, { tab: { id: 5 }, frameId: 0 }));
+    await send('CoinHive (inline)');
+    await send('CoinHive (inline)'); // same miner reported twice: counted once
+    await send('Mineralt (inline)');
+    await send('spam');              // rejected: not counted
+    await t.idle();
+    assert.deepEqual(t.st.actionCount, { 5: 2 });
+    assert.deepEqual(t.st.session['tab:5'], ['CoinHive (inline)', 'Mineralt (inline)']);
+    assert.equal(t.calls.filter((c) => c.name === 'setBadgeText').length, 0, 'the browser draws the badge');
+    assert.deepEqual(t.logs, []);
+});
+
+test('Chrome: no badge increment while the count is not displayed', async () => {
+    for (const patch of [{ mbShowCount: false }, { mbRunStatus: false }]) {
+        const t = load({ actionCount: true, settings: settingsWith(patch) });
+        await t.ctx.applyState();
+        assert.deepEqual(t.st.actionOptions, { displayActionCountAsBadgeText: false }, JSON.stringify(patch));
+        const res = await plain(t.ctx.handleMessage({ action: 'minerBlockedFromContent', minerUrl: 'CoinHive (inline)' }, { tab: { id: 5 }, frameId: 0 }));
+        await t.idle();
+        assert.deepEqual(res, { ok: true }, JSON.stringify(patch));
+        assert.deepEqual(t.st.session['tab:5'], ['CoinHive (inline)'], 'still listed in the popup ' + JSON.stringify(patch));
+        assert.deepEqual(t.st.actionCount, {}, JSON.stringify(patch));
+        assert.deepEqual(t.logs, [], JSON.stringify(patch));
+    }
+});
+
+test('Chrome: a refused badge increment is logged and keeps the label', async () => {
+    const t = load({ actionCount: true, settings: settingsWith({}) }); // display never turned on
+    await t.ctx.addTabLabel(5, 'CoinHive (inline)');
+    await t.idle();
+    assert.deepEqual(t.st.session['tab:5'], ['CoinHive (inline)']);
+    assert.ok(t.logs.some((l) => l.level === 'warn' && l.text.includes('could not count CoinHive (inline) on the badge')), JSON.stringify(t.logs));
 });
 
 test('labels per tab are capped', async () => {

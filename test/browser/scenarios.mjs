@@ -299,6 +299,20 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.equal(s.badge, String(s.labels.length));
     }, { mv: 3, needs: 'manualBadge' });
 
+    await step('badge adds the inline kills to the browser count (browser badge)', async () => {
+        const { hits } = await visit();
+        const tab = await siteTab();
+        const s = await d.ext(`const s = await api.storage.session.get('tab:' + args[0]);
+                               return { labels: s['tab:' + args[0]] || [], badge: await api.action.getBadgeText({ tabId: args[0] }) };`, tab.id);
+        // The browser counts the scripts it blocked (those never reach the
+        // server); the background adds one per inline kill.
+        const scripts = ['/lib/coinhive.min.js', 'coinhive.com:', 'cdn.userblocked.test:', '/ok.js'];
+        const blocked = scripts.filter((part) => !hits.some((u) => u.includes(part)));
+        assert.ok(blocked.length >= 2 && !blocked.includes('/ok.js'), 'blocked: ' + blocked.join(', '));
+        assert.deepEqual([...s.labels].sort(), ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)']);
+        assert.equal(s.badge, String(blocked.length + s.labels.length));
+    }, { mv: 3, needs: 'actionCount' });
+
     await step('badge is empty on a whitelisted page (browser badge)', async () => {
         await setSettings({ mbWhiteList: ['site.test'] });
         await visit();
@@ -329,11 +343,9 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.deepEqual(out.rows.filter((r) => !KNOWN_INLINE.includes(r)), [], 'forged labels listed: ' + out.rows.join(', '));
         assert.ok(out.rows.length > 0 && out.rows.length <= 3, `rows: ${out.rows.join(', ')}`);
         assert.equal(Number(out.num), out.rows.length);
-        if (d.manualBadge) {
-            const tab = await siteTab();
-            const badge = await badgeOf(tab.id);
-            assert.ok(badge !== '' && Number(badge) <= 3, 'badge ' + badge);
-        }
+        // Nothing is blocked on this page, so the badge is the inline kills alone.
+        const tab = await siteTab();
+        assert.equal(await badgeOf(tab.id), String(out.rows.length));
         await d.openExt('options.html');
     }, { mv: 3 });
 

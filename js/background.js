@@ -9,8 +9,9 @@ if (typeof importScripts === 'function' && typeof utils === 'undefined') {
 var pauseIcon = 'icons/icon_off.png',
 	startIcon = 'icons/icon.png',
 	MINERKILL_ID = 'minerkill',
-	// Chrome shows the number of blocked requests on the badge itself;
-	// Firefox does not, so the background counts them (see onRequestError).
+	// Chrome shows the number of blocked requests on the badge itself and the
+	// background adds the inline kills to that count (see addTabLabel);
+	// Firefox does not, so the background counts both (see onRequestError).
 	HAS_ACTION_COUNT = typeof chrome.declarativeNetRequest.setExtensionActionOptions === 'function',
 	PAGE_MATCHES = ['http://*/*', 'https://*/*'],
 	// Per-tab labels are page-influenced (inline kills): bound them so a page
@@ -404,7 +405,20 @@ function addTabLabel(tabId, label) {
 		labels.push(label);
 		await chrome.storage.session.set({[key]: labels});
 
-		if(!HAS_ACTION_COUNT && (await utils.getOption('mbShowCount')) !== false) {
+		let settings = await utils.getSettings();
+		if(settings['mbRunStatus'] === false || settings['mbShowCount'] === false) {
+			return;
+		}
+		if(HAS_ACTION_COUNT) {
+			// Add the kill to the browser's own count for the tab (the
+			// blocked requests, see applyBadge). The browser refuses this
+			// while the count is not displayed, hence the check above.
+			try {
+				await chrome.declarativeNetRequest.setExtensionActionOptions({tabUpdate: {tabId: tabId, increment: 1}});
+			} catch(e) {
+				console.warn('[MinerBlock] could not count ' + label + ' on the badge: ' + errorMessage(e));
+			}
+		} else {
 			await chrome.action.setBadgeText({tabId: tabId, text: String(labels.length)});
 		}
 	}, 'record ' + label);
