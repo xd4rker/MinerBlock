@@ -26,7 +26,6 @@ setTimeout(function() {
 
 			// Check CoinHive like miners
 			if(	page[name]
-				&& typeof page[name] !== 'undefined'
 				&& typeof page[name].isRunning === 'function'
 				&& typeof page[name].stop === 'function'
 				&& (typeof page[name]._siteKey === 'string' || typeof page[name]._sitek === 'string' || typeof page[name]._newSiteKey === 'string' || typeof page[name]._address === 'string')
@@ -39,7 +38,6 @@ setTimeout(function() {
 
 			// Check Mineralt miners
 			if( page[name]
-				&& typeof page[name] !== 'undefined'
 				&& typeof page[name].db === 'function'
 				&& typeof page[name].getlf === 'function'
 				&& typeof page[name].stop === 'function'
@@ -54,7 +52,6 @@ setTimeout(function() {
 
 			// Check Webminerpool miners
 			if( page[name]
-				&& typeof page[name] !== 'undefined'
 				&& typeof page[name].addWorker === 'function'
 				&& typeof page[name].startMining === 'function'
 				&& typeof page[name].stopMining === 'function'

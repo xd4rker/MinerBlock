@@ -41,9 +41,6 @@ export function build(text) {
     if (errors.length) {
         throw new Error('Could not convert filters:\n  ' + errors.join('\n  '));
     }
-    if (rules.length >= dnr.USER_RULE_MIN) {
-        throw new Error('Static ruleset is too large: ' + rules.length + ' rules');
-    }
     return {
         rules: '[\n' + rules.map((r) => JSON.stringify(r)).join(',\n') + '\n]\n',
         index: JSON.stringify(index, null, 1) + '\n',

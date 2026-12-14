@@ -2,13 +2,17 @@
  * Converts MinerBlock filters (WebExtension match patterns, as used by the MV2
  * webRequest listener) into declarativeNetRequest rule conditions.
  *
- * Shared by the background script, the options page and scripts/build-rules.mjs.
+ * Shared by the background script, the options page, the popup and
+ * scripts/build-rules.mjs. filterToCondition is the single place that decides
+ * whether a filter is valid, so the three cannot disagree.
  */
 (function (root) {
 
     'use strict';
 
-    var STATIC_RULESET_ID = 'filters';
+    var STATIC_RULESET_ID = 'filters',
+        // What getMatchedRules reports as the rulesetId of dynamic rules.
+        DYNAMIC_RULESET_ID = '_dynamic';
 
     // Dynamic rule ID ranges, so each group can be replaced in one call.
     var USER_RULE_MIN = 1000,
@@ -93,12 +97,23 @@
         };
     }
 
+    // Lines of a filter list -> [{line, filter}], with the 1-based line
+    // number kept for error messages (comments and blanks removed).
+    function parseFilterLines(text) {
+        var out = [];
+        String(text).split('\n').forEach(function (l, i) {
+            l = l.trim();
+            if (l.length && l[0] !== '#') {
+                out.push({line: i + 1, filter: l});
+            }
+        });
+        return out;
+    }
+
     // Lines of filters.txt -> filter strings (comments and blanks removed).
     function parseFilterList(text) {
-        return text.split('\n').map(function (l) {
-            return l.trim();
-        }).filter(function (l) {
-            return l.length && l[0] !== '#';
+        return parseFilterLines(text).map(function (e) {
+            return e.filter;
         });
     }
 
@@ -113,6 +128,20 @@
             return m[3].replace(/^\/\*+/, '').replace(/\*+$/, '');
         }
         return m[2].replace(/^\*\./, '');
+    }
+
+    // Label of a matched rule: static ruleset -> the bundled index
+    // (rules/filters-index.json), dynamic rule in the user range -> the label
+    // of the user filter it was built from, anything else -> null.
+    function ruleLabel(rulesetId, ruleId, index, userFilters) {
+        if (rulesetId === STATIC_RULESET_ID) {
+            return (index && index[ruleId]) || null;
+        }
+        if (rulesetId === DYNAMIC_RULESET_ID && ruleId >= USER_RULE_MIN && ruleId <= USER_RULE_MAX) {
+            var filter = userFilters && userFilters[ruleId - USER_RULE_MIN];
+            return typeof filter === 'string' ? filterLabel(filter) : null;
+        }
+        return null;
     }
 
     // Compiles the subset of DNR conditions that filterToCondition produces
@@ -164,14 +193,18 @@
 
     var api = {
         STATIC_RULESET_ID: STATIC_RULESET_ID,
+        DYNAMIC_RULESET_ID: DYNAMIC_RULESET_ID,
         USER_RULE_MIN: USER_RULE_MIN,
         USER_RULE_MAX: USER_RULE_MAX,
         WHITELIST_RULE_MIN: WHITELIST_RULE_MIN,
         WHITELIST_RULE_MAX: WHITELIST_RULE_MAX,
+        escapeRegex: escapeRegex,
         filterToCondition: filterToCondition,
         filterToRule: filterToRule,
+        parseFilterLines: parseFilterLines,
         parseFilterList: parseFilterList,
         filterLabel: filterLabel,
+        ruleLabel: ruleLabel,
         compileCondition: compileCondition,
         isValidDomain: isValidDomain
     };

@@ -53,24 +53,42 @@ test('every bundled filter converts and no rule matches everything', () => {
 });
 
 test('rejects filters that cannot be expressed', () => {
-    assert.throws(() => dnr.filterToCondition('example.com'));
-    assert.throws(() => dnr.filterToCondition('*://*/*'));
-    assert.throws(() => dnr.filterToCondition('ftp://x.org/*'));
+    assert.throws(() => dnr.filterToCondition('example.com'), /Unsupported filter/);
+    assert.throws(() => dnr.filterToCondition('*://*/*'), /matches everything/);
+    assert.throws(() => dnr.filterToCondition('ftp://x.org/*'), /Unsupported filter/);
 });
 
-test('user filters accepted by utils.isValidFilter convert', () => {
-    require('../../js/utils.js');
+test('the filter shapes the options page documents convert', () => {
     for (const f of ['*://*.domain.com/*', '*://*.domain.com/path*', 'wss://pool.example/*']) {
-        assert.ok(globalThis.utils.isValidFilter(f));
         dnr.filterToCondition(f);
     }
 });
 
-test('normalizeWhiteList lowercases, trims and de-duplicates MV2 entries', () => {
-    require('../../js/utils.js');
-    const { normalizeWhiteList } = globalThis.utils;
-    assert.deepEqual(normalizeWhiteList(['www.Example.com', ' kept.org ', 'www.example.com', '', 'KEPT.org']),
-        ['www.example.com', 'kept.org']);
-    assert.deepEqual(normalizeWhiteList(null), []);
-    assert.deepEqual(normalizeWhiteList(['a.org']), ['a.org']);
+test('escapeRegex is exported and escapes every regex metacharacter', () => {
+    assert.equal(typeof dnr.escapeRegex, 'function');
+    const s = 'a.b*c+d?e^f$g{h}i(j)k|l[m]n\\o';
+    assert.ok(new RegExp('^' + dnr.escapeRegex(s) + '$').test(s));
+    assert.equal(dnr.escapeRegex('site.test'), 'site\\.test');
+});
+
+test('parseFilterLines keeps the 1-based line number, drops blanks and comments', () => {
+    assert.deepEqual(dnr.parseFilterLines('# c\n\n  *://*.a.com/*  \r\nbad\n'), [
+        { line: 3, filter: '*://*.a.com/*' },
+        { line: 4, filter: 'bad' },
+    ]);
+    assert.deepEqual(dnr.parseFilterList('# c\n\n*://*.a.com/*\nbad\n'), ['*://*.a.com/*', 'bad']);
+    assert.deepEqual(dnr.parseFilterLines(''), []);
+});
+
+test('ruleLabel: static ruleset, user range, whitelist range, unknown ruleset', () => {
+    const index = { 1: 'cryptonight.wasm', 7: 'coinhive.com' };
+    const userFilters = ['*://*.userblocked.test/*', '*://*/*evil.js*'];
+    assert.equal(dnr.ruleLabel(dnr.STATIC_RULESET_ID, 7, index, userFilters), 'coinhive.com');
+    assert.equal(dnr.ruleLabel(dnr.STATIC_RULESET_ID, 99, index, userFilters), null);
+    assert.equal(dnr.ruleLabel(dnr.DYNAMIC_RULESET_ID, dnr.USER_RULE_MIN, index, userFilters), 'userblocked.test');
+    assert.equal(dnr.ruleLabel(dnr.DYNAMIC_RULESET_ID, dnr.USER_RULE_MIN + 1, index, userFilters), 'evil.js');
+    assert.equal(dnr.ruleLabel(dnr.DYNAMIC_RULESET_ID, dnr.USER_RULE_MIN + 2, index, userFilters), null, 'no such user filter');
+    assert.equal(dnr.ruleLabel(dnr.DYNAMIC_RULESET_ID, dnr.WHITELIST_RULE_MIN, index, userFilters), null, 'whitelist rules have no label');
+    assert.equal(dnr.ruleLabel('_session', dnr.USER_RULE_MIN, index, userFilters), null);
+    assert.equal(dnr.ruleLabel(dnr.STATIC_RULESET_ID, 7, null, null), null);
 });

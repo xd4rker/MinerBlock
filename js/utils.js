@@ -4,13 +4,15 @@
 
     var utils = {
 
-        noop: function() {},
+        // Labels js/minerkill.js reports for the miners it stops. minerkill
+        // runs in the page world and cannot import this file, so the strings
+        // there must be kept identical (test/unit/utils.test.mjs checks).
+        INLINE_LABELS: ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)'],
 
         getDefaultSettings: function() {
 
             let dfSettings = {};
             dfSettings['mbShowCount'] = true;
-            dfSettings['mbShowAlert'] = false;
             dfSettings['mbRunStatus'] = true;
             dfSettings['mbFilters'] = true;
             dfSettings['mbWhiteList'] = [];
@@ -33,10 +35,6 @@
 
         setSettings: function(settings) {
             return chrome.storage.local.set({'mbSettings' : settings});
-        },
-
-        clearSettings: function() {
-            return chrome.storage.local.clear();
         },
 
         setOption: async function(option, value) {
@@ -63,19 +61,21 @@
             return /^.*:\/\/.*\/.*?\*$/.test(filter);
         },
 
+        // Lowercase host of a URL: no port, no userinfo, IPv6 literals in
+        // brackets. A bare host typed in the options page ("domain.com",
+        // "www.domain.com/x") is returned as its first path-less part.
         getDomain: function(url) {
-            return (url.split('/')[2] || url.split('/')[0]).split(':')[0];
-        },
-
-        getRootDomain: function(url) {
-            let domain = this.getDomain(url);
-
-            if(/^(?!0)(?!.*\.$)((1?\d?\d|25[0-5]|2[0-4]\d)(\.|$)){4}$/.test(domain) === true) {
-                return domain;
+            if(typeof url !== 'string') {
+                return '';
             }
-
-            let pieces = domain.split('.');
-            return pieces.slice((pieces.length > 2) ? 1 : 0).join('.');
+            if(/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+                try {
+                    return new URL(url).hostname.toLowerCase();
+                } catch(e) {
+                    return '';
+                }
+            }
+            return (url.split('/')[2] || url.split('/')[0]).split(':')[0].toLowerCase();
         },
 
         checkWhiteList: function(url, array) {
@@ -110,5 +110,8 @@
     };
 
     root.utils = utils;
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = utils;
+    }
 
 }(globalThis));
