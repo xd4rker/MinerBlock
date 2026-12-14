@@ -26,11 +26,35 @@
         return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
 
+    // Error with the reason separate from the offending filter, so the
+    // options page can show "Line 3: <filter>: <reason>" without repeating it.
+    function filterError(reason, filter) {
+        var err = new Error(reason + ': ' + filter);
+        err.reason = reason;
+        return err;
+    }
+
+    // Lowercases and converts an IDN host to punycode, as the browser does
+    // with request URLs. Throws for anything the URL parser does not read
+    // back as a plain hostname (spaces, brackets, userinfo, ...).
+    function normalizeHost(host, filter) {
+        var url;
+        try {
+            url = new URL('http://' + host + '/');
+        } catch (e) {
+            throw filterError('Unsupported host in filter', filter);
+        }
+        if (url.href !== 'http://' + url.hostname + '/' || !/^[a-z0-9.-]+$/.test(url.hostname)) {
+            throw filterError('Unsupported host in filter', filter);
+        }
+        return url.hostname;
+    }
+
     // Turns a match pattern into a DNR rule condition, or throws.
     function filterToCondition(filter) {
         var m = PATTERN_RE.exec(filter);
         if (!m) {
-            throw new Error('Unsupported filter: ' + filter);
+            throw filterError('Unsupported filter', filter);
         }
 
         var scheme = m[1],
@@ -39,7 +63,7 @@
             condition = {};
 
         if (/[|^]/.test(path)) {
-            throw new Error('Unsupported characters in filter path: ' + filter);
+            throw filterError('Unsupported characters in filter path', filter);
         }
 
         // Match patterns are anchored at both ends of the path; a trailing
@@ -50,11 +74,11 @@
         if (host === '*') {
             // "/*foo.js*" -> urlFilter "foo.js": any host, URL contains it.
             if (!path.startsWith('/*')) {
-                throw new Error('Unsupported any-host filter: ' + filter);
+                throw filterError('Unsupported any-host filter', filter);
             }
             var fragment = path.replace(/^\/\*+/, '').replace(/\*+$/, '');
             if (!fragment.length) {
-                throw new Error('Filter matches everything: ' + filter);
+                throw filterError('Filter matches everything', filter);
             }
             if (scheme === '*' || scheme === 'ws' || scheme === 'wss') {
                 condition.urlFilter = fragment + (endAnchor ? '|' : '');
@@ -62,7 +86,7 @@
                 condition.regexFilter = '^' + scheme + '://[^/]+' + pathRe + (endAnchor ? '$' : '');
             }
         } else {
-            host = host.replace(/^\*\./, '');
+            host = normalizeHost(host.replace(/^\*\./, ''), filter);
             var exactHost = !m[2].startsWith('*.');
             if (path === '/*' && scheme !== 'http' && scheme !== 'https') {
                 // "*://*.example.com/*" -> "||example.com^". The exact-host
@@ -84,6 +108,12 @@
             condition.resourceTypes = ['websocket'];
         }
         // Resource types left out = everything except main_frame.
+
+        // Chrome rejects the whole updateDynamicRules batch for a non-ASCII
+        // urlFilter; the host is punycode by now, so this catches paths.
+        if (/[^\x00-\x7f]/.test(condition.urlFilter || condition.regexFilter)) {
+            throw filterError('Non-ASCII characters in filter', filter);
+        }
 
         return condition;
     }

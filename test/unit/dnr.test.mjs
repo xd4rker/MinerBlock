@@ -34,6 +34,8 @@ const cases = [
     ['https://*.example.com/miner*', 'https://a.example.com/miner.js', 'script', true],
     ['https://*.example.com/miner*', 'http://a.example.com/miner.js', 'script', false],
     ['http://*/*evil.js', 'http://host.org/x/evil.js', 'script', true],
+    ['*://*.münchen.de/*', 'https://xn--mnchen-3ya.de/x.js', 'script', true],
+    ['*://*.münchen.de/*', 'https://www.xn--mnchen-3ya.de/x.js', 'script', true],
 ];
 
 for (const [filter, url, type, expected] of cases) {
@@ -56,6 +58,42 @@ test('rejects filters that cannot be expressed', () => {
     assert.throws(() => dnr.filterToCondition('example.com'), /Unsupported filter/);
     assert.throws(() => dnr.filterToCondition('*://*/*'), /matches everything/);
     assert.throws(() => dnr.filterToCondition('ftp://x.org/*'), /Unsupported filter/);
+});
+
+test('hosts are lowercased and IDNs converted to punycode, as the browser does', () => {
+    assert.deepEqual(dnr.filterToCondition('*://*.münchen.de/*'), { urlFilter: '||xn--mnchen-3ya.de^' });
+    assert.deepEqual(dnr.filterToCondition('*://*.MÜNCHEN.de/*'), { urlFilter: '||xn--mnchen-3ya.de^' });
+    assert.equal(dnr.filterToCondition('*://*.münchen.de/lib*').regexFilter,
+        '^[a-z]+://([^/:]+\\.)?xn--mnchen-3ya\\.de(:[0-9]+)?/lib');
+    // Display keeps what the user typed.
+    assert.equal(dnr.filterLabel('*://*.münchen.de/*'), 'münchen.de');
+});
+
+test('rejects hosts the URL parser does not read back as a hostname', () => {
+    for (const f of ['*://*.ex ample.com/*', '*://user@example.com/*', '*://exam?ple.com/*', '*://a#b.com/*']) {
+        assert.throws(() => dnr.filterToCondition(f), (e) => {
+            assert.equal(e.reason, 'Unsupported host in filter');
+            assert.equal(e.message, 'Unsupported host in filter: ' + f);
+            return true;
+        }, f);
+    }
+});
+
+test('rejects non-ASCII characters Chrome refuses in urlFilter / regexFilter', () => {
+    for (const f of ['*://*/*café.js*', '*://*.example.com/café*', '*://*/*€']) {
+        assert.throws(() => dnr.filterToCondition(f), (e) => {
+            assert.equal(e.reason, 'Non-ASCII characters in filter');
+            return true;
+        }, f);
+    }
+});
+
+test('the error reason is the message without the filter', () => {
+    assert.throws(() => dnr.filterToCondition('not a filter'), (e) => {
+        assert.equal(e.reason, 'Unsupported filter');
+        assert.equal(e.message, 'Unsupported filter: not a filter');
+        return true;
+    });
 });
 
 test('the filter shapes the options page documents convert', () => {
