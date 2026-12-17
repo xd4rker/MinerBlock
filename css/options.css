@@ -105,3 +105,27 @@ li {
 *:focus {
     outline: none;
 }
+.host-access {
+	margin: 10px 0;
+	padding: 10px;
+	border: 1px solid #d86161;
+	background: #fdf1f1;
+}
+
+.filter-errors {
+	margin: 10px 0;
+	padding: 10px;
+	border: 1px solid #d86161;
+	background: #fdf1f1;
+}
+
+.filter-errors p {
+	margin-top: 0;
+}
+
+.filter-line-errors {
+	margin: 0 0 8px 0;
+	padding-left: 20px;
+	color: #a33;
+	font-size: 0.9em;
+}

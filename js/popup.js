@@ -1,126 +1,138 @@
 (function () {
 
     'use strict';
-    
-    var utils;
 
-    function initPopupPage() {
-        utils = chrome.extension.getBackgroundPage().utils;
+    var dnr = globalThis.mbDnr;
 
-        initWhiteListBtnStatus();
+    async function getActiveTab() {
+        let tabs = await chrome.tabs.query({active: true, currentWindow: true});
+        return tabs && tabs[0];
+    }
 
-        document.getElementById('startButton').addEventListener('click', function (e) {
-            chrome.runtime.sendMessage({action: 'mbStart'}, utils.noop);
-            chrome.extension.getBackgroundPage().updateIcon(true);
+    function send(action, extra) {
+        return chrome.runtime.sendMessage(Object.assign({action: action}, extra || {}));
+    }
+
+    async function initPopupPage() {
+        document.getElementById('version').textContent = 'Version ' + chrome.runtime.getManifest().version;
+
+        let [ctab, settings] = await Promise.all([getActiveTab(), utils.getSettings()]);
+
+        // The whitelist works on hosts the allow rules and the miner killer's
+        // exclude patterns can express; IPv6 literals and the like cannot be
+        // whitelisted, so the buttons are hidden for them.
+        let domain = ctab && !utils.isSpecialTab(ctab) ? utils.getDomain(ctab.url) : '';
+        let canWhitelist = dnr.isValidDomain(domain);
+        let wlisted = canWhitelist && utils.checkWhiteList(domain, settings['mbWhiteList']);
+
+        document.getElementById('startButton').addEventListener('click', async function () {
+            await send('mbStart');
             chrome.tabs.reload();
             window.close();
         });
 
-        document.getElementById('pauseButton').addEventListener('click', function (e) {
-            chrome.runtime.sendMessage({action: 'mbPause'}, utils.noop);
-            chrome.extension.getBackgroundPage().updateIcon(false);
+        document.getElementById('pauseButton').addEventListener('click', async function () {
+            await send('mbPause');
             chrome.tabs.reload();
             window.close();
         });
 
-        document.getElementById('settingsBtn').addEventListener('click', function (e) {
+        document.getElementById('settingsBtn').addEventListener('click', function () {
             chrome.runtime.openOptionsPage();
             window.close();
         });
 
-        document.getElementById('addWlist').addEventListener('click', function (e) {
-            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-                if(!tabs) {
-                    return;
-                }
-                let ctab = tabs[0];
-                if(utils.isSpecialTab(ctab)) {
-                    return;
-                }
-                chrome.runtime.sendMessage({action: 'addWlist', tab : ctab}, utils.noop);
-                chrome.tabs.reload(ctab.tabId);
-                window.close();
-            });
-        });
-
-        document.getElementById('removeWlist').addEventListener('click', function (e) {
-            chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-                if(!tabs) {
-                    return;
-                }
-                let ctab = tabs[0];
-                chrome.runtime.sendMessage({action: 'removeWlist', tab : ctab}, utils.noop);
-                chrome.tabs.reload(ctab.tabId);
-                window.close();
-            });
-        });
-
-    }
-
-    function initWhiteListBtnStatus() {
-        chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-            if(!tabs) {
+        // The background refuses hosts it cannot whitelist ({ok: false});
+        // the page is only reloaded when the whitelist changed.
+        async function toggleWhitelist(action) {
+            if(!canWhitelist) {
                 return;
             }
-            let ctab = tabs[0];
-            let domain = utils.getDomain(ctab.url);
-            let wlistStatus = utils.checkWhiteList(domain, chrome.extension.getBackgroundPage().mbSettings['mbWhiteList']);
-
-            if(wlistStatus) {
-                setWlistStatus(true);
-                
-            } else {
-                setWlistStatus(false);
-                initSuspendBtn(ctab.id);
+            let res = await send(action, {url: ctab.url});
+            if(res && res.ok) {
+                chrome.tabs.reload(ctab.id);
             }
-        });
-    }
-
-    function initSuspendBtn(tabId) {
-        utils.getOption('mbRunStatus', function(value) {
-            setBtnStatus(value);
-            chrome.extension.getBackgroundPage().updateIcon(value);
-            initBlockCount(tabId);
-        });
-    }
-
-    function initBlockCount(tabId) {
-        let mbTabstmp = chrome.extension.getBackgroundPage().mbTabs;
-
-        if(tabId in mbTabstmp) {
-            document.getElementById('blockedNum').innerText = mbTabstmp[tabId].length;
-            let prop,
-                trEl,
-                tdEl,
-                tableEl = document.getElementById('blockedDomains');
-
-            for(prop in mbTabstmp[tabId]) {
-                trEl = document.createElement('tr');
-                tdEl = document.createElement('td');
-                tdEl.innerText = mbTabstmp[tabId][prop];
-                trEl.appendChild(tdEl);
-                tableEl.appendChild(trEl);
-            }
-        } else {
-            document.getElementById('blockedNum').innerText = 0;
+            window.close();
         }
 
+        document.getElementById('addWlist').addEventListener('click', function () {
+            toggleWhitelist('addWlist');
+        });
+
+        document.getElementById('removeWlist').addEventListener('click', function () {
+            toggleWhitelist('removeWlist');
+        });
+
+        setWlistStatus(!canWhitelist ? 'unavailable' : wlisted ? 'remove' : 'add');
+
+        if(!wlisted) {
+            setBtnStatus(settings['mbRunStatus'] !== false);
+            if(ctab) {
+                showBlocked(await getBlockedLabels(ctab.id, settings));
+            }
+        }
     }
 
-    function setWlistStatus(status) {
-        document.getElementById('addWlist').style.display = (status === true) ? 'none' : '';
-        document.getElementById('removeWlist').style.display = (status === true) ? '' : 'none';
-        document.getElementById('hideWl').style.display = (status === true) ? 'none' : '';
+    // Labels (domains or filter fragments) of the rules that matched in this
+    // tab, plus the inline miners the content script reported.
+    async function getBlockedLabels(tabId, settings) {
+        let labels = [];
+
+        // Firefox has no getMatchedRules; the background records its blocked
+        // requests in storage.session together with the inline kills.
+        if(typeof chrome.declarativeNetRequest.getMatchedRules === 'function') try {
+            let [matched, index] = await Promise.all([
+                chrome.declarativeNetRequest.getMatchedRules({tabId: tabId}),
+                fetch(chrome.runtime.getURL('rules/filters-index.json')).then(function(r) { return r.json(); })
+            ]);
+            let userFilters = settings['mbUserFilters'] || [];
+
+            matched.rulesMatchedInfo.forEach(function(info) {
+                let label = dnr.ruleLabel(info.rule.rulesetId, info.rule.ruleId, index, userFilters);
+                if(label) {
+                    labels.push(label);
+                }
+            });
+        } catch(e) {
+            // getMatchedRules is rate-limited in Chrome; show what we have.
+            console.warn('[MinerBlock] getMatchedRules failed', e);
+        }
+
+        try {
+            let key = 'tab:' + tabId;
+            let res = await chrome.storage.session.get(key);
+            labels = labels.concat(res[key] || []);
+        } catch(e) {
+            console.warn('[MinerBlock] storage.session unavailable', e);
+        }
+
+        return labels.filter(function(l, i) { return labels.indexOf(l) === i; });
+    }
+
+    function showBlocked(labels) {
+        document.getElementById('blockedNum').innerText = labels.length;
+        let tableEl = document.getElementById('blockedDomains');
+        labels.forEach(function(label) {
+            let trEl = document.createElement('tr');
+            let tdEl = document.createElement('td');
+            tdEl.innerText = label;
+            trEl.appendChild(tdEl);
+            tableEl.appendChild(trEl);
+        });
+    }
+
+    // 'add': offer to whitelist, 'remove': whitelisted, 'unavailable': the
+    // host cannot be whitelisted (special tab, IPv6 literal, ...).
+    function setWlistStatus(state) {
+        document.getElementById('addWlist').style.display = (state === 'add') ? '' : 'none';
+        document.getElementById('removeWlist').style.display = (state === 'remove') ? '' : 'none';
+        document.getElementById('hideWl').style.display = (state === 'remove') ? 'none' : '';
     }
 
     function setBtnStatus(status) {
         document.getElementById('pauseButton').style.display = (status === true) ? '' : 'none';
         document.getElementById('startButton').style.display = (status === true) ? 'none' : '';
         document.getElementById('hidePs').style.display = (status === true) ? '' : 'none';
-    }
-
-    function loopEls(className, callback) {
-        Array.prototype.forEach.call(document.getElementsByClassName(className), callback);
     }
 
     document.addEventListener('DOMContentLoaded', function () {

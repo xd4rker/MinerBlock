@@ -1,33 +1,17 @@
 (function () {
 
-    'use strict';
-    var initmKillerFired = false;
+	'use strict';
 
-    function injectmKiller(status) {
-    	if(status) {
-		    var node = document.getElementsByTagName('body')[0];
-		    var script = document.createElement('script');
-		    script.setAttribute('type', 'text/javascript');
-		    script.setAttribute('src', chrome.extension.getURL('js/minerkill.js'));
-		    node.appendChild(script);
-    	}
-    }
-
-    function initmKiller() {
-      if(initmKillerFired == true) {
-    		return;
-    	} else {
-        chrome.runtime.sendMessage({action: 'getmKillStatus', url: location.host}, function(res) {
-        	injectmKiller(res.mKillStatus);
-        });
-        initmKillerFired = true;
-      }
-    }
-
-    window.addEventListener("load", initmKiller);
-
+	// minerkill.js runs in the page's MAIN world (registered by the background
+	// script) and reports kills with a DOM event; relay them to the background.
 	document.addEventListener('minerBlocked', function(e) {
-		chrome.runtime.sendMessage({action: 'minerBlockedFromContent', minerUrl: e.detail.minerUrl}, function() {});
+		let detail = e.detail;
+		let label = (typeof detail === 'string') ? detail : (detail && detail.minerUrl);
+		if(typeof label !== 'string' || !label.length) {
+			return;
+		}
+		chrome.runtime.sendMessage({action: 'minerBlockedFromContent', minerUrl: label.slice(0, 100)})
+			.catch(function() {});
 	}, false);
 
 }());
