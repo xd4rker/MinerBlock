@@ -7,6 +7,8 @@
 //   node scripts/import-lists.mjs                 fetch the upstream lists
 //   node scripts/import-lists.mjs --file <name>=<path> ...   use local copies
 //   node scripts/import-lists.mjs --skipped       also list what can't be used
+//   node scripts/import-lists.mjs --check         exit with 2 if anything is new
+//                                                 (1 is left for errors)
 
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -286,6 +288,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         const list = added[source.name] || [];
         console.log(`\n# ${source.title}: ${list.length} new\n# ${source.url}\n`);
         list.forEach((f) => console.log(f));
+    }
+    if (args.includes('--check') && Object.values(added).some((l) => l.length)) {
+        process.exitCode = 2;
     }
     if (args.includes('--skipped')) {
         console.log(`\n# Skipped (${skipped.length})\n`);

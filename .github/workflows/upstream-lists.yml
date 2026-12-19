@@ -1,0 +1,68 @@
+name: Upstream lists
+
+# Weekly check for NoCoin entries that assets/filters.txt doesn't cover yet
+# (scripts/import-lists.mjs). It only reports them in an issue: importing
+# stays a reviewed change to filters.txt.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1' # Mondays, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-lists
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: New upstream entries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      # Exit 2 means new entries, anything else non-zero is a real failure.
+      - name: Compare with filters.txt
+        id: check
+        run: |
+          set +e
+          node scripts/import-lists.mjs --check > new-entries.txt
+          code=$?
+          set -e
+          cat new-entries.txt
+          if [ "$code" -eq 2 ]; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          elif [ "$code" -ne 0 ]; then
+            exit "$code"
+          fi
+
+      - name: Open or update the issue
+        if: steps.check.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: 'New entries in the upstream miner lists'
+        run: |
+          {
+            echo 'The weekly run of `scripts/import-lists.mjs` found upstream entries that `assets/filters.txt` does not cover yet, already converted:'
+            echo
+            echo '```'
+            cat new-entries.txt
+            echo '```'
+            echo
+            echo 'Review them, append what you keep to the "Imported lists" section at the end of `assets/filters.txt`, then run `npm run build:rules`.'
+            echo
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > body.md
+          number=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
+            --jq "map(select(.title == env.TITLE))[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file body.md
+          else
+            gh issue create --title "$TITLE" --body-file body.md
+          fi

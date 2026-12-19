@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { convertAbp, convertPattern, diff, EXCLUDED } from '../../scripts/import-lists.mjs';
 
 test('ABP host rules become host filters; options we cannot express are dropped', () => {
@@ -79,5 +83,25 @@ test('excluded filters are not in filters.txt', () => {
     const ours = readFileSync(new URL('../../assets/filters.txt', import.meta.url), 'utf8').split('\n');
     for (const f of Object.keys(EXCLUDED)) {
         assert.ok(!ours.includes(f), f);
+    }
+});
+
+test('--check exits with 2 only when something is new', () => {
+    const script = fileURLToPath(new URL('../../scripts/import-lists.mjs', import.meta.url));
+    const dir = mkdtempSync(join(tmpdir(), 'mb-import-'));
+    try {
+        const run = (abp) => {
+            writeFileSync(join(dir, 'abp.txt'), abp);
+            writeFileSync(join(dir, 'ext.txt'), '');
+            return spawnSync(process.execPath, [script, '--check',
+                '--file', 'nocoin-abp=' + join(dir, 'abp.txt'),
+                '--file', 'nocoin-ext=' + join(dir, 'ext.txt')], {encoding: 'utf8'});
+        };
+        const fresh = run('||brand-new-miner.example^$third-party\n');
+        assert.equal(fresh.status, 2, fresh.stderr);
+        assert.match(fresh.stdout, /^\*:\/\/\*\.brand-new-miner\.example\/\*$/m);
+        assert.equal(run('||coinimp.com^\n').status, 0);
+    } finally {
+        rmSync(dir, {recursive: true, force: true});
     }
 });
