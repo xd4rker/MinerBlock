@@ -32,7 +32,7 @@ npm run test:firefox -- --migrate     # update from the MV2 build on master, set
 npm run test:firefox -- --mv2         # same checks against the old MV2 build on master
 ```
 
-The end of `filters.txt` holds entries imported from the MIT-licensed [NoCoin](https://github.com/keraf/NoCoin) and [NoCoin Filter List](https://github.com/hoshsadiq/adblock-nocoin-list) lists. `node scripts/import-lists.mjs` prints the upstream entries that are still missing, already converted; add `--skipped` to see what was left out and why (rules limited to certain sites, regex rules, file names too generic to block everywhere). Review its output before pasting it in, then run `npm run build:rules`.
+The end of `filters.txt` holds entries imported from the MIT-licensed [NoCoin Filter List](https://github.com/hoshsadiq/adblock-nocoin-list). `node scripts/import-lists.mjs` prints the upstream entries that are still missing, already converted; add `--skipped` to see what was left out and why (rules limited to certain sites, regex rules, file names too generic to block everywhere). Review its output before pasting it in, then run `npm run build:rules`.
 
 The end-to-end scenarios live in `test/browser/scenarios.mjs` and are shared by both browsers. The Firefox test uses `FIREFOX_BIN` and `GECKODRIVER`, defaulting to `~/.cache/minerblock-test/firefox-stable/firefox/firefox` and `~/.cache/minerblock-test/bin/geckodriver`; the ESR build is in `firefox-esr/`. GitHub Actions runs all of the above (`.github/workflows/test.yml`).
 

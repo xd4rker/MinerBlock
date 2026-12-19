@@ -43,7 +43,7 @@ export const MINER_STATE = `({
 // Hostnames the pages use; drivers must resolve all of them to 127.0.0.1.
 export const HOSTS = [
     'site.test', 'other.test', 'frame.test', 'coinhive.com', 'cdn.userblocked.test',
-    'webminepool.tk', 'pool.webminepool.tk',
+    'nahnoji.cz', 'pool.nahnoji.cz',
     'xn--mnchen-3ya.de', // münchen.de, for the IDN user filter
 ];
 
@@ -70,12 +70,12 @@ export async function startServer() {
         '/frame': () => `<!doctype html><title>frame</title>
 <iframe src="http://frame.test:${port}/inner"></iframe>`,
         '/inner': () => `<!doctype html><script src="/lib/coinhive.min.js"></script>`,
-        // Websocket-only filters (ws://*.webminepool.tk/*) must block the
+        // Websocket-only filters (ws://*.nahnoji.cz/*) must block the
         // socket but not ordinary requests to the same host.
         '/ws': () => `<!doctype html><title>ws</title>
-<script src="http://webminepool.tk:${port}/site.js"></script>
+<script src="http://nahnoji.cz:${port}/site.js"></script>
 <script>
-  new WebSocket('ws://pool.webminepool.tk:${port}/socket');
+  new WebSocket('ws://pool.nahnoji.cz:${port}/socket');
   new WebSocket('ws://site.test:${port}/relay?proxy=ws://pool.example');
   new WebSocket('ws://site.test:${port}/chat');
 </script>`,
@@ -282,8 +282,8 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
     await step('websocket filters block sockets only; ?proxy=ws:// blocked', async () => {
         await visit(srv.url('site.test', '/ws'));
         await sleep(500);
-        assert.ok(hit('webminepool.tk:' + srv.port + '/site.js'), 'ws-only filter blocked a script from the same host');
-        assert.ok(!hit('ws://pool.webminepool.tk'), 'pool websocket reached server');
+        assert.ok(hit('nahnoji.cz:' + srv.port + '/site.js'), 'ws-only filter blocked a script from the same host');
+        assert.ok(!hit('ws://pool.nahnoji.cz'), 'pool websocket reached server');
         assert.ok(!hit('proxy=ws://'), '?proxy=ws:// websocket reached server');
         assert.ok(hit('ws://site.test:' + srv.port + '/chat'), 'unrelated websocket was blocked');
     });

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Shows which entries of the upstream miner blocklists are missing from
+// Shows which entries of the upstream miner blocklist are missing from
 // assets/filters.txt, already converted to MinerBlock filters (issue #12).
 // It only prints: review the output, then paste what you keep into the
 // "Imported" section at the end of filters.txt and run npm run build:rules.
 //
-//   node scripts/import-lists.mjs                 fetch the upstream lists
-//   node scripts/import-lists.mjs --file <name>=<path> ...   use local copies
-//   node scripts/import-lists.mjs --skipped       also list what can't be used
+//   node scripts/import-lists.mjs                            fetch the upstream list
+//   node scripts/import-lists.mjs --file nocoin-abp=<path>   use a local copy
+//   node scripts/import-lists.mjs --skipped                  also list what can't be used
 
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -20,16 +20,9 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const SOURCES = [
     {
-        name: 'nocoin-ext',
-        title: 'NoCoin extension blacklist (keraf/NoCoin, MIT)',
-        url: 'https://raw.githubusercontent.com/keraf/NoCoin/master/src/blacklist.txt',
-        format: 'patterns'
-    },
-    {
         name: 'nocoin-abp',
         title: 'NoCoin Filter List (hoshsadiq/adblock-nocoin-list, MIT)',
-        url: 'https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/nocoin.txt',
-        format: 'abp'
+        url: 'https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/nocoin.txt'
     }
 ];
 
@@ -110,12 +103,6 @@ export function convertAbp(line) {
     return {filters: schemes.map((s) => s + '://*/*' + frag + (frag.endsWith('*') ? '' : '*'))};
 }
 
-// One line of a match-pattern list -> {filters} or {skip: reason}.
-export function convertPattern(line) {
-    // Match patterns ignore the port; ours can't contain one.
-    return {filters: [line.replace(/^([a-z*]+:\/\/[^\/:]+):\d+\//, '$1/')]};
-}
-
 function hostOf(filter) {
     const m = PATTERN_RE.exec(filter);
     return m && m[2] !== '*' ? m[2].replace(/^\*\./, '').toLowerCase() : null;
@@ -130,7 +117,7 @@ function schemeCovers(have, want) {
 }
 
 // Does the path of `have` cover the path of `want`? Only for paths whose
-// sole "*" is a trailing one, which is what the lists use.
+// sole "*" is a trailing one, which is what the list uses.
 function pathCovers(have, want) {
     if (have.slice(0, -1).includes('*')) {
         return have === want;
@@ -224,7 +211,7 @@ export function diff(ours, texts) {
             if (!line.length || /^[#!\[]/.test(line)) {
                 continue;
             }
-            const res = source.format === 'abp' ? convertAbp(line) : convertPattern(line);
+            const res = convertAbp(line);
             if (res.skip) {
                 skipped.push({source: source.name, line, reason: res.skip});
                 continue;

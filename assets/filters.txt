@@ -749,73 +749,12 @@ wss://*.statdynamic.com/*
 
 # --[ Imported lists ]------------------------------
 #
-# Entries from these MIT-licensed lists that the sections above did not
+# Entries from this MIT-licensed list that the sections above did not
 # already cover (issue #12). Generated with scripts/import-lists.mjs, which
 # also lists the entries left out and why. New entries go at the end so the
 # rule IDs of existing filters stay the same.
 #
-# NoCoin, Copyright 2017 Rafael Keramidas <ker.af>
 # NoCoin Filter List, Copyright (c) 2017 Hosh
-
-# --[ NoCoin extension blacklist (keraf/NoCoin, MIT) ]
-# https://raw.githubusercontent.com/keraf/NoCoin/master/src/blacklist.txt
-
-*://server.jsecoin.com/*
-*://minemytraffic.com/*
-*://party-nngvitbizn.now.sh/*
-*://mine.nahnoji.cz/*
-*://*.morningdigit.com/*
-*://*.googleanalytcs.com/*
-*://*.webmine.pro/*
-*://*.playerassets.info/*
-*://*.bewhoyouare.gq/*
-*://*.1q2w3.fun/*
-*://*.doubleclick1.xyz/*
-*://*.doubleclick2.xyz/*
-*://*.doubleclick3.xyz/*
-*://*.doubleclick4.xyz/*
-*://*.doubleclick5.xyz/*
-*://*.doubleclick6.xyz/*
-*://minecrunch.co/web/*
-wss://*.2giga.link/wproxy*
-*://*.2giga.link/hive/lib/*
-*://*.ppoi.org/token/*
-*://kisshentai.net/Content/js/c-hive.js*
-*://miner.pr0gramm.com/xmr.min.js*
-*://kiwifarms.net/js/Jawsh/xmr/xmr.min.js*
-*://anime.reactor.cc/js/ch/cryptonight.wasm*
-*://joyreactor.cc/ws/ch/*
-*://kissdoujin.com/Content/js/c-hive.js*
-*://cookiescriptcdn.pro/libs/*
-*://jsccnn.com/content/vidm.min.js*
-*://*.goredirect.party/assets/*
-*://miner.pr0gramm.com/pm.min.js*
-*://kickass.cd/m.js*
-ws://*.webminepool.tk/*
-*://*.stackpathdns.com/assets/javascript/cr.js
-*://a-o.ninja/apk-AO/kingofthenorth/*
-ws://*.gasolina.ml/*
-wss://*.gasolina.ml/*
-*://you.tubetitties.com/worker.js*
-*://you.tubetitties.com/hash.wasm*
-*://tokyodrift.ga/dropyoulike/a-o/*
-ws://*.sen-to-zdrowie.ml/*
-wss://*.sen-to-zdrowie.ml/*
-ws://*.chainblock.science/*
-ws://*.hodling.faith/*
-*://*.lewd.ninja/static/m.js*
-ws://lewd.ninja/comics/*
-wss://lewd.ninja/comics/*
-*://*.amazonaws.com/doubleclick13/*
-*://*.chmproxy.bid/lib/*
-*://punchsub.net/chm.js
-ws://*.monerise.com/proxy/*
-ws://gtg02.bestsecurepractice.com/proxy
-wss://gtg02.bestsecurepractice.com/proxy
-*://gtg2.bestsecurepractice.com/lib/*
-ws://turnsocial.now.sh/*
-wss://turnsocial.now.sh/*
-*://*.turnsocial.com/m.js
 
 # --[ NoCoin Filter List (hoshsadiq/adblock-nocoin-list, MIT) ]
 # https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/nocoin.txt
@@ -890,6 +829,7 @@ wss://turnsocial.now.sh/*
 *://*.mail.techniservinc.com/*
 *://*.mine.blank.drawpad.org/*
 *://*.mine.terorie.com/*
+*://*.minemytraffic.com/*
 *://*.mining.best/*
 *://*.monerominer.rocks/*
 *://*.nablabee.com/*
@@ -927,6 +867,7 @@ wss://turnsocial.now.sh/*
 *://*.webapi.salamantex.com/*
 *://*.webapi.staging.salamantex.com/*
 *://*.webmine.cz/*
+*://*.webmine.pro/*
 *://*.webminepool.com/*
 *://*.webminerpool.com/*
 *://*.webmining.co/*
@@ -939,6 +880,7 @@ wss://turnsocial.now.sh/*
 *://*.hostingcloud.party/*
 *://*.wasm.stream/*
 *://*.js.nahnoji.cz/*
+*://*.mine.nahnoji.cz/*
 *://*.hive.tubetitties.com/*
 *://*.cdn1.pebx.pl/*
 *://*.pool.supportxmr.com/*
@@ -966,7 +908,9 @@ wss://turnsocial.now.sh/*
 *://*/*/crypta.js*
 *://*/*/cryptocpu.js*
 *://*/*/cryptonight-worker.*
+*://*/*/cryptonight.wasm*
 *://*/*/cryptonoter.*
+*://*/*/deepMiner.min.js*
 *://*/*/dprocessor.js*
 *://*/*/jsecoin.*/?*
 *://*/*/media/miner.*
@@ -1014,5 +958,3 @@ wss://*.nahnoji.cz/*
 *://*.cinemafacil.com/js.php*
 *://*.wallpoper.com/*/c.js*
 *://*.shush.se/loader/load.js*
-*://*/*/cryptonight.wasm*
-*://*/*/deepMiner.min.js*

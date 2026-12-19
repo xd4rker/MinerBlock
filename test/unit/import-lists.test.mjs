@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { convertAbp, convertPattern, diff, EXCLUDED } from '../../scripts/import-lists.mjs';
+import { convertAbp, diff, EXCLUDED } from '../../scripts/import-lists.mjs';
 
 test('ABP host rules become host filters; options we cannot express are dropped', () => {
     assert.deepEqual(convertAbp('||coinimp.com$third-party').filters, ['*://*.coinimp.com/*']);
@@ -27,46 +27,40 @@ test('ABP rules we cannot express are skipped with a reason', () => {
     assert.equal(convertAbp('||minero-proxy-*.now.sh^$third-party').skip, 'wildcard in host');
 });
 
-test('match patterns lose their port', () => {
-    assert.deepEqual(convertPattern('wss://*.monerise.com:9333/proxy/*').filters, ['wss://*.monerise.com/proxy/*']);
-});
-
 test('diff leaves out what filters.txt already blocks', () => {
     const ours = '*://*.coinhive.com/*\nwss://*.a.com/*\n*://*/*miner.js*\n*://*.b.com/lib/*\n';
     const {added} = diff(ours, {
-        'nocoin-ext': [
-            '*://coinhive.com/lib*',       // host already blocked whole
-            '*://*.b.com/lib/x.js',        // path under a blocked path
-            'wss://*.a.com/*',             // duplicate
-            'ws://*.a.com/*',              // wss doesn't cover ws
-            '*://*.a.com/*'                // nor every other request
-        ].join('\n'),
-        'nocoin-abp': '||c.com^\n||c.com/m.js\n/xminer.js\n/hash.wasm\n'
+        'nocoin-abp': [
+            '||coinhive.com/lib',          // host already blocked whole
+            '||b.com/lib/x.js',            // path under a blocked path
+            '||a.com^$websocket',          // wss duplicate; wss doesn't cover ws
+            '||c.com^',                    // new host
+            '||c.com/m.js',                // path on a newly blocked host
+            '/xminer.js',                  // fragment already blocked
+            '/hash.wasm'                   // excluded
+        ].join('\n')
     });
-    assert.deepEqual(added, {
-        'nocoin-ext': ['*://*.a.com/*'],
-        'nocoin-abp': ['*://*.c.com/*']
-    });
+    assert.deepEqual(added, {'nocoin-abp': ['*://*.c.com/*', 'ws://*.a.com/*']});
 });
 
 test('an end-anchored fragment covers only candidates that end with it', () => {
-    const {added} = diff('*://*/*cryptonight.wasm\n', {
-        'nocoin-ext': '*://*/*/cryptonight.wasm*\n*://*/*/x/cryptonight.wasm'
+    const {added} = diff('*://*/*cryptonight.wasm\n*://*/*/miner.js\n', {
+        'nocoin-abp': '/cryptonight.wasm\n/lib/miner.js'
     });
-    assert.deepEqual(added, {'nocoin-ext': ['*://*/*/cryptonight.wasm*']});
+    assert.deepEqual(added, {'nocoin-abp': ['*://*/*/cryptonight.wasm*', '*://*/*/lib/miner.js*']});
 });
 
 test('a filter that blocks subdomains is covered only by one that does too', () => {
-    const ours = '*://b.com/lib/*\nhttp://d.com/*\n*://e.com/*\n';
+    const ours = '*://b.com/lib/*\nhttp://d.com/*\n*://e.com/*\n*://10.0.0.1/lib/*\n';
     const {added} = diff(ours, {
-        'nocoin-ext': [
-            '*://*.b.com/lib/x.js',        // subdomains of b.com not blocked
-            '*://b.com/lib/y.js',          // same host, path covered
-            '*://*.x.d.com/*',             // http-only filter: no subdomains
-            '*://*.x.e.com/*'              // "||e.com^" blocks subdomains
+        'nocoin-abp': [
+            '||b.com/lib/x.js',            // subdomains of b.com not blocked
+            '||10.0.0.1/lib/y.js',         // IP host, no subdomains: path covered
+            '||x.d.com^',                  // http-only filter: no subdomains
+            '||x.e.com^'                   // "||e.com^" blocks subdomains
         ].join('\n')
     });
-    assert.deepEqual(added, {'nocoin-ext': ['*://*.x.d.com/*', '*://*.b.com/lib/x.js']});
+    assert.deepEqual(added, {'nocoin-abp': ['*://*.x.d.com/*', '*://*.b.com/lib/x.js*']});
 });
 
 test('diff drops exclusions and reports them', () => {
