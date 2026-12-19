@@ -49,6 +49,26 @@ test('diff leaves out what filters.txt already blocks', () => {
     });
 });
 
+test('an end-anchored fragment covers only candidates that end with it', () => {
+    const {added} = diff('*://*/*cryptonight.wasm\n', {
+        'nocoin-ext': '*://*/*/cryptonight.wasm*\n*://*/*/x/cryptonight.wasm'
+    });
+    assert.deepEqual(added, {'nocoin-ext': ['*://*/*/cryptonight.wasm*']});
+});
+
+test('a filter that blocks subdomains is covered only by one that does too', () => {
+    const ours = '*://b.com/lib/*\nhttp://d.com/*\n*://e.com/*\n';
+    const {added} = diff(ours, {
+        'nocoin-ext': [
+            '*://*.b.com/lib/x.js',        // subdomains of b.com not blocked
+            '*://b.com/lib/y.js',          // same host, path covered
+            '*://*.x.d.com/*',             // http-only filter: no subdomains
+            '*://*.x.e.com/*'              // "||e.com^" blocks subdomains
+        ].join('\n')
+    });
+    assert.deepEqual(added, {'nocoin-ext': ['*://*.x.d.com/*', '*://*.b.com/lib/x.js']});
+});
+
 test('diff drops exclusions and reports them', () => {
     const {added, skipped} = diff('', {'nocoin-abp': '/hash.wasm\n'});
     assert.deepEqual(added, {});

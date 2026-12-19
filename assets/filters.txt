@@ -1014,3 +1014,5 @@ wss://*.nahnoji.cz/*
 *://*.cinemafacil.com/js.php*
 *://*.wallpoper.com/*/c.js*
 *://*.shush.se/loader/load.js*
+*://*/*/cryptonight.wasm*
+*://*/*/deepMiner.min.js*

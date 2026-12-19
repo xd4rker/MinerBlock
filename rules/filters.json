@@ -985,5 +985,7 @@
 {"id":984,"priority":1,"action":{"type":"block"},"condition":{"regexFilter":"^[a-z]+://([^/:]+\\.)?sleeptimer\\.org(:[0-9]+)?/playerc\\.js"}},
 {"id":985,"priority":1,"action":{"type":"block"},"condition":{"regexFilter":"^[a-z]+://([^/:]+\\.)?cinemafacil\\.com(:[0-9]+)?/js\\.php"}},
 {"id":986,"priority":1,"action":{"type":"block"},"condition":{"regexFilter":"^[a-z]+://([^/:]+\\.)?wallpoper\\.com(:[0-9]+)?/.*/c\\.js"}},
-{"id":987,"priority":1,"action":{"type":"block"},"condition":{"regexFilter":"^[a-z]+://([^/:]+\\.)?shush\\.se(:[0-9]+)?/loader/load\\.js"}}
+{"id":987,"priority":1,"action":{"type":"block"},"condition":{"regexFilter":"^[a-z]+://([^/:]+\\.)?shush\\.se(:[0-9]+)?/loader/load\\.js"}},
+{"id":988,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"/cryptonight.wasm"}},
+{"id":989,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"/deepMiner.min.js"}}
 ]

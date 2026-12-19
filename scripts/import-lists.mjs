@@ -155,14 +155,14 @@ class Coverage {
             return;
         }
         if (m[2] === '*') {
-            this.fragments[m[1]].push(fragmentOf(m[3]));
+            this.fragments[m[1]].push({frag: fragmentOf(m[3]), anchored: !m[3].endsWith('*')});
             return;
         }
         const host = hostOf(filter);
         if (!this.byHost.has(host)) {
             this.byHost.set(host, []);
         }
-        this.byHost.get(host).push({scheme: m[1], sub: m[2].startsWith('*.'), path: m[3]});
+        this.byHost.get(host).push({scheme: m[1], sub: coversSubdomains(m), path: m[3]});
     }
 
     covers(filter) {
@@ -172,21 +172,35 @@ class Coverage {
         const m = PATTERN_RE.exec(filter);
         if (m[2] === '*') {
             const frag = fragmentOf(m[3]);
+            const anchored = !m[3].endsWith('*');
+            // An end-anchored fragment ("*://*/*x.wasm") only matches URLs
+            // that end with it, so it covers only candidates that end so too.
             return SCHEMES.some((s) => schemeCovers(s, m[1]) &&
-                this.fragments[s].some((f) => frag.includes(f)));
+                this.fragments[s].some((f) => (f.anchored
+                    ? anchored && frag.endsWith(f.frag)
+                    : frag.includes(f.frag))));
         }
-        // A host filter, exact or "*.", also blocks subdomains once
-        // converted (see dnr.js); only the path has to match.
+        // A filter on the host itself, or one that also blocks subdomains on
+        // a parent host, covers the candidate if its path does. A candidate
+        // that blocks subdomains needs one that does too.
+        const sub = coversSubdomains(m);
         const parts = hostOf(filter).split('.');
         for (let i = 0; i < parts.length - 1; i++) {
             const entries = this.byHost.get(parts.slice(i).join('.')) || [];
             if (entries.some((e) => schemeCovers(e.scheme, m[1]) &&
-                (e.path === '/*' || ((i === 0 || e.sub) && pathCovers(e.path, m[3]))))) {
+                (e.sub || (i === 0 && !sub)) && pathCovers(e.path, m[3]))) {
                 return true;
             }
         }
         return false;
     }
+}
+
+// Does a host filter (PATTERN_RE match) also block subdomains? "*." does,
+// and so does a whole-host filter not limited to http(s), which dnr.js
+// turns into "||host^".
+function coversSubdomains(m) {
+    return m[2].startsWith('*.') || (m[3] === '/*' && m[1] !== 'http' && m[1] !== 'https');
 }
 
 function fragmentOf(path) {
