@@ -65,19 +65,20 @@ jobs:
           - name: ESR 128 (minimum)
             browser: firefox-esr
             args: ''
-          - name: update from MV2 (master)
+          # v1.2.18 is the last MV2 release; master is MV3 since 2.0.0.
+          - name: update from MV2 (1.2.18)
             browser: firefox-stable
-            args: --migrate origin/master
-          - name: MV2 baseline (master)
+            args: --migrate v1.2.18
+          - name: MV2 baseline (1.2.18)
             browser: firefox-stable
-            args: --mv2 origin/master
+            args: --mv2 v1.2.18
             informational: true
     # The MV2 baseline documents the old build's behaviour; it must not block merges.
     continue-on-error: ${{ matrix.informational == true }}
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0 # --migrate / --mv2 read master with git archive
+          fetch-depth: 0 # --migrate / --mv2 read the v1.2.18 tag with git archive
       - uses: actions/setup-node@v5
         with:
           node-version: 24
