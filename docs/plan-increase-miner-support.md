@@ -1,19 +1,32 @@
 # Plan: increase miner support
 
 ## Context
-`js/minerkill.js` stops only three miner shapes: CoinHive-like, Mineralt and Webminerpool. It scans `window` once, 2 s after `document_idle`. Research showed that most current miners never put their instance on `window`:
-- Nimiq keeps it on `$.miner`.
-- duco.js and webturtle keep it in a `const miner`.
-- cpu-web-miner is an ES module with no stop function.
+`js/minerkill.js` stops only three miner shapes: CoinHive-like, Mineralt and Webminerpool. It scans `window` once, 2 s after `document_idle`. Most current miners never put their instance on `window`. Checked against their source on 2026-12-20:
+
+| Family | Where the instance lives | Reachable by the `window` scan? | Protocol | Hashing |
+|---|---|---|---|---|
+| Nimiq (`nimiq/core-js`, archived, `Miner` deprecated) | `$.miner`; `$` is on `window` only if the site sets `window.$ = $` (nimiq/web-miner also has `window.app.$.miner`) | One level deep, and only then | Pool: WebSocket JSON keyed by `message` (`register`, `share`, `payout` / `settings`, `balance`, `registered`). Solo: Nimiq P2P | Argon2d wasm in Workers (`_nimiq_argon2_target`) |
+| duco.js (`Axorax/duco.js`, npm `duco`) | `const miner = new Duco()` inside `<script type="module">` | No: module scope | The class only adds a hidden iframe (`id="duco-js-…"`, `src` `webminer.html?username=…`) and re-adds it when removed (`onRemoveCreateNew`). The official web miner's worker talks plain text to `wss://magi.duinocoin.com:14808`: `JOB,<user>,LOW`, then `GOOD`/`BAD` | Pure-JS SHA1 in Workers, no wasm |
+| webturtle (`japakar/webturtle`, 2019) | Top-level `const miner = new TurtleMiner()` in a classic script: a global lexical binding, not a `window` property | No (reachable by name only) | Loads `easyhash.de/tkefrep/tkefrep.js`, a renamed Webminerpool (`EverythingIsLife`, `stopM`, `totalh`) | cn-pico wasm in Workers |
+| opd-ai `WebMiner` (active, consent-based) | `window.webminer` (auto-init) and always `window.WebMiner.activeMiner` | Yes (`webminer`), and one level deep | Stratum `login` / `job` / `submit` over a WebSocket proxy | Blob-URL Worker, toy wasm exporting `randomx` |
+| cpu-web-miner (`@marco_ciaramella/cpu-web-miner`) | ES module; `start`/`stop` are exports, socket and workers are module-private | No | socket.io to `wss://websocket-stratum-server.com`: `start` (`client: 'cpu-web-miner'`), `work`, `submit`, `hashrate` | `data:` URL Workers with inline Emscripten wasm (`_cwm_yespower`, `_cwm_ghostrider`, …) |
+
+So shape detectors (Phase 2) reach only Nimiq (sometimes), opd-ai and webturtle-via-Webminerpool. duco.js and cpu-web-miner need the family-agnostic hooks (Phase 3) or filters.
 
 The goal is to stop more of the miners actually deployed, counted by family, which means measuring first. The user said yes to three things: running an HTTP Archive BigQuery query (if the dry run is cheap), adding a family-agnostic check, and blocking consent-based miners too.
 
 Work goes on a new branch, `feat/more-miners`. There are four phases, each its own commit or PR.
 
 ## Phase 0: Measure (runs in parallel with Phase 1)
-1. Signature list: Coinhive `.Anonymous(`, `_siteKey`, `startMining(` and `throttleMiner`, `startWork`/`stopWork` (Nimiq), `new Duco(`, `TurtleMiner`, `WebMiner`/`isMining`, stratum and Coinhive messages (`"login"`, `"auth"`, `"job"`, `"submit"`), and cryptonight/RandomX wasm names.
+1. Signature list: Coinhive `.Anonymous(`, `_siteKey`, `startMining(` and `throttleMiner`, `startWork`/`stopWork` and `_nimiq_argon2_target` (Nimiq), `new Duco(`, `duco-js-`, `webminer.html?username=`, `magi.duinocoin.com`, `JOB,` (Duino), `TurtleMiner`, `EverythingIsLife`/`stopM`, `easyhash.de` (webturtle), `WebMiner.activeMiner`/`isMining`/`webminer_consent` (opd-ai), `cwm_` and `websocket-stratum-server.com` (cpu-web-miner), stratum and Coinhive messages (`"login"`, `"auth"`, `"job"`, `"submit"`), and cryptonight/RandomX wasm names.
 2. HTTP Archive: run a `bq query --dry_run` on the latest crawl's response bodies (sampled table first) to get the cost, and report it before running for real. I need the user's GCP project ID and a `! gcloud auth login`. gcloud is not installed yet.
 3. Add the free sources: script URLs implied by `assets/filters.txt` and the sites in open issues #41, #43, #44 and #57.
+   - Fetched from Wayback Machine captures and classified by signature, as text only. Wayback blocks an IP for about an hour when rushed, so the collector runs serially with a few seconds between requests.
+   - Issue sites as archived near each report date:
+     - #41 mine4.com loads `mine4.com/stratum/miner.php?u=…`.
+     - #43 thepiratebay.org/recent (Dec 2019) loads `static/js/tpb.js` (already filtered) and `static/si0Eim0u/ad-scroll.js`.
+     - #44 webmine.cz is the provider's homepage with no miner on it; its miner and sockets are already filtered.
+     - #57 cryptotabbrowser.com has only marketing and tracking scripts: it advertises a mining browser and has no miner in the page.
 4. Output: `docs/miner-census.md`, a table of family, share, signature and whether we cover it. `docs/` is already in the webExt ignore list, so it stays out of the package. This table decides which detectors Phase 2 adds.
 
 ## Phase 1: Refactor the detection layer (no change in behaviour)
@@ -33,14 +46,16 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 
 **Done when:** `npm test`, `npm run test:browser` and `npm run test:firefox` pass unchanged.
 
+**Status:** done on branch `refactor/minerkill-detectors` (commit `0db01d5`); all of the above pass, lint has only the known warnings.
+
 ## Phase 2: Shape detectors for the families the census ranks highest
-- Candidates from the docs:
-  - Nimiq: `startWork`, `stopWork`, boolean `working`, `hashrate`, also checked on nested objects like `$.miner`
-  - duco.js: `running`, `stop`, `start`, `startAfter`, `stopAfter`
-  - webturtle: `TurtleMiner` instances with `start`, `stop`, `report`, `wallet`
-  - opd-ai `WebMiner`: `isMining`, `getStats`, `stop`, `pauseMining`
+- Candidates, checked against source:
+  - Nimiq: `startWork` and `stopWork` functions, `typeof working === 'boolean'`, `typeof hashrate === 'number'`, plus `throttleWait` or `numBlocksMined`. `working` and `hashrate` are prototype getters, so check with `typeof`, not `hasOwnProperty` or `Object.keys`. Found one level deep (`$.miner`), two on nimiq/web-miner (`app.$.miner`). Stop with `stopWork()`. Low priority: the library is archived and Nimiq is said to have left proof-of-work in 2024 (not verified).
+  - opd-ai `WebMiner`: `isMining`, `getStats`, `stop`, `pauseMining` functions, boolean `mining`, object `stats`. Check `window.webminer` and `WebMiner.activeMiner`.
+  - webturtle: no `window` instance, but the miner it loads is a renamed Webminerpool. Detect its globals (`EverythingIsLife`, `stopM`, `totalh`) and stop with `stopM()`. Optionally probe the name `miner` for a `TurtleMiner` (`wallet` and `workerName` strings, `fixedDiff` number, `report`/`dump` functions); this only works if the MAIN-world content script shares the page's global lexical scope, so check that first.
+  - duco.js: dropped as a shape detector, because the instance lives in a module. Handle it in Phase 3 and with filters.
 - Each detector requires several distinctive members, not a generic `stop` or `start`. False positives from too-loose shapes caused issues #5 (React) and #21 (googletag).
-- Scan one level into object-valued globals, for miners held on a namespace like `$.miner`.
+- Scan one level into object-valued globals, for miners held on a namespace like `$.miner` or `WebMiner.activeMiner`.
 - Rescan more than once, at `load` and then a few times with back-off, instead of only once at 2 s.
 - For each detector:
   - add its label to `utils.INLINE_LABELS` in `js/utils.js`, or the background drops it (`js/background.js:514`)
@@ -49,14 +64,21 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 
 ## Phase 3: Family-agnostic check
 **`js/minerkill.js`** now runs at `document_start`, so hooks are in place before page scripts run:
-- **WebSocket:** wrap `WebSocket.prototype.send`. When a socket sends stratum `login`/`submit` or Coinhive `auth`/`submit` JSON (parsed and checked, not a substring match), close the socket and report `Stratum miner (inline)`.
-- **Workers and WebAssembly:** wrap `WebAssembly.instantiate`/`compile` and `Worker`. Flag modules whose imports or exports show cryptonight/RandomX hashing (for example `cryptonight_hash`, `cn_` or `randomx` exports) and terminate their workers.
+- **WebSocket:** wrap `WebSocket.prototype.send`. Parse and check each message (not a substring match), close the socket and report `Stratum miner (inline)` when it is one of these:
+  - stratum JSON-RPC `login`/`submit` (opd-ai and most Monero proxies)
+  - Coinhive `auth`/`submit`
+  - Nimiq pool JSON `message: 'register'` with `mode`, `address` and `deviceId`, or `message: 'share'`
+  - a socket.io frame `42["start",{…"client":"cpu-web-miner"…}]`, or `42["submit",…]` on a socket that sent such a `start`
+  - Duino plain text `JOB,<user>,…`
+- **Workers and WebAssembly:** wrap `WebAssembly.instantiate`/`compile` and `Worker`. Flag modules whose imports or exports show miner hashing (for example `cryptonight_hash`, `cn_`, `randomx`, `_nimiq_argon2_target`, `_cwm_`) and terminate their workers.
+  - Caveat: miners hash inside Workers, and `minerkill.js` doesn't run there. So a page-world `WebAssembly` hook sees nothing for most families. The `Worker` wrapper has to judge the worker by its script instead: `data:` URLs (cpu-web-miner) can be decoded and checked for `cwm_`. Blob URLs (opd-ai) need `URL.createObjectURL` wrapped to remember the blob. Plain URLs are left to the filters.
+  - The same goes for sockets opened inside a Worker. The official Duino web miner opens its socket in `worker.js`, so the `send` hook won't see `JOB,`. Cover Duino with filters for `magi.duinocoin.com` and `*/webminer.html?username=*` instead; removing the `duco-js-…` iframe doesn't help, because duco.js re-adds it.
 - Report through `triggerMblockEvent`, so the labels and the forged-label protection are unchanged.
 - The scan from Phase 2 keeps running after `DOMContentLoaded`.
 
 **`js/background.js` `minerKillScript()`:** set `runAt: 'document_start'`. Keep the single `MINERKILL_ID` registration. The existing update-in-place path in `applyMinerKill()` moves current installs over without a gap. Change the expected `runAt` in `test/unit/background.test.mjs:314`.
 
-**Open item:** `allFrames: false` means miners in iframes are still only caught by the blocklist. Change it only if the census shows iframe miners are common.
+**Open item:** `allFrames: false` means miners in iframes are still only caught by the blocklist. Change it only if the census shows iframe miners are common. duco.js is one: it mines in a same-origin `webminer.html` iframe.
 
 ## Phase 4: False-positive check and docs
 - New `test/browser/fp-crawl.mjs` (manual, not in CI):
