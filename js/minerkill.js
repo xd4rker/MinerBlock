@@ -15,7 +15,41 @@ function triggerMblockEvent(miner) {
 	document.dispatchEvent(event);
 }
 
-setTimeout(function() {
+// One entry per miner family. match() must require several distinctive
+// members, never a lone stop/start: loose shapes stopped React (#5) and
+// googletag (#21). js/utils.js INLINE_LABELS must list every label, or the
+// background drops the event.
+const DETECTORS = [
+	{
+		name: 'Coinhive',
+		label: 'CoinHive (inline)',
+		match: (obj) => typeof obj.isRunning === 'function'
+			&& typeof obj.stop === 'function'
+			&& (typeof obj._siteKey === 'string' || typeof obj._sitek === 'string' || typeof obj._newSiteKey === 'string' || typeof obj._address === 'string'),
+		stop: (obj) => obj.stop(),
+	},
+	{
+		name: 'Mineralt',
+		label: 'Mineralt (inline)',
+		match: (obj) => typeof obj.db === 'function'
+			&& typeof obj.getlf === 'function'
+			&& typeof obj.stop === 'function'
+			&& typeof obj.hps === 'function'
+			&& typeof obj.hps() === 'number',
+		stop: (obj) => obj.stop(),
+	},
+	{
+		name: 'Webminerpool',
+		label: 'Webminerpool (inline)',
+		match: (obj) => typeof obj.addWorker === 'function'
+			&& typeof obj.startMining === 'function'
+			&& typeof obj.stopMining === 'function'
+			&& typeof obj.totalhashes === 'number',
+		stop: (obj) => obj.stopMining(),
+	},
+];
+
+function scan() {
 	for(let name in page) {
 
 		if(name === 'webkitStorageInfo') {
@@ -23,48 +57,20 @@ setTimeout(function() {
 		}
 
 		try {
-
-			// Check CoinHive like miners
-			if(	page[name]
-				&& typeof page[name].isRunning === 'function'
-				&& typeof page[name].stop === 'function'
-				&& (typeof page[name]._siteKey === 'string' || typeof page[name]._sitek === 'string' || typeof page[name]._newSiteKey === 'string' || typeof page[name]._address === 'string')
-				) {
-				console.log('[+] Coinhive miner found, stopping...');
-				page[name].stop();
-				page[name] = null;
-				triggerMblockEvent('CoinHive (inline)');
+			for(const detector of DETECTORS) {
+				const obj = page[name];
+				if(obj && detector.match(obj)) {
+					console.log('[+] ' + detector.name + ' miner found, stopping...');
+					detector.stop(obj);
+					page[name] = null;
+					triggerMblockEvent(detector.label);
+					break;
+				}
 			}
-
-			// Check Mineralt miners
-			if( page[name]
-				&& typeof page[name].db === 'function'
-				&& typeof page[name].getlf === 'function'
-				&& typeof page[name].stop === 'function'
-				&& typeof page[name].hps === 'function'
-				&& typeof page[name].hps() === 'number'
-				) {
-				console.log('[+] Mineralt miner found, stopping...');
-				page[name].stop();
-				page[name] = null;
-				triggerMblockEvent('Mineralt (inline)');
-			}
-
-			// Check Webminerpool miners
-			if( page[name]
-				&& typeof page[name].addWorker === 'function'
-				&& typeof page[name].startMining === 'function'
-				&& typeof page[name].stopMining === 'function'
-				&& typeof page[name].totalhashes === 'number'
-				) {
-				console.log('[+] Webminerpool miner found, stopping...');
-				page[name].stopMining();
-				page[name] = null;
-				triggerMblockEvent('Webminerpool (inline)');
-			}
-
 		} catch(mberr) {}
 	}
-}, 2000);
+}
+
+setTimeout(scan, 2000);
 
 }());
