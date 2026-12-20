@@ -27,6 +27,11 @@ const utils = createRequire(import.meta.url)('../../js/utils.js');
 // the whole batch. Steps that need a browser-rejected filter use it and are
 // skipped in a browser that accepts it.
 export const TOO_BIG = '*://*.x.test/' + 'a*'.repeat(400);
+
+// The websocket step's own websocket-only filter, added as a user filter so
+// the step works with any build's bundled list.
+const WS_ONLY_FILTER = 'ws://*.wsonly.test/*';
+
 const KNOWN_INLINE = utils.INLINE_LABELS;
 
 // Evaluated in the site page after a visit: which fake inline miners were
@@ -43,7 +48,7 @@ export const MINER_STATE = `({
 // Hostnames the pages use; drivers must resolve all of them to 127.0.0.1.
 export const HOSTS = [
     'site.test', 'other.test', 'frame.test', 'coinhive.com', 'cdn.userblocked.test',
-    'nahnoji.cz', 'pool.nahnoji.cz',
+    'wsonly.test', 'pool.wsonly.test',
     'xn--mnchen-3ya.de', // münchen.de, for the IDN user filter
 ];
 
@@ -70,12 +75,12 @@ export async function startServer() {
         '/frame': () => `<!doctype html><title>frame</title>
 <iframe src="http://frame.test:${port}/inner"></iframe>`,
         '/inner': () => `<!doctype html><script src="/lib/coinhive.min.js"></script>`,
-        // Websocket-only filters (ws://*.nahnoji.cz/*) must block the
-        // socket but not ordinary requests to the same host.
+        // A websocket-only filter (WS_ONLY_FILTER) must block the socket but
+        // not ordinary requests to the same host.
         '/ws': () => `<!doctype html><title>ws</title>
-<script src="http://nahnoji.cz:${port}/site.js"></script>
+<script src="http://wsonly.test:${port}/site.js"></script>
 <script>
-  new WebSocket('ws://pool.nahnoji.cz:${port}/socket');
+  new WebSocket('ws://pool.wsonly.test:${port}/socket');
   new WebSocket('ws://site.test:${port}/relay?proxy=ws://pool.example');
   new WebSocket('ws://site.test:${port}/chat');
 </script>`,
@@ -280,12 +285,20 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
     });
 
     await step('websocket filters block sockets only; ?proxy=ws:// blocked', async () => {
-        await visit(srv.url('site.test', '/ws'));
-        await sleep(500);
-        assert.ok(hit('nahnoji.cz:' + srv.port + '/site.js'), 'ws-only filter blocked a script from the same host');
-        assert.ok(!hit('ws://pool.nahnoji.cz'), 'pool websocket reached server');
-        assert.ok(!hit('proxy=ws://'), '?proxy=ws:// websocket reached server');
-        assert.ok(hit('ws://site.test:' + srv.port + '/chat'), 'unrelated websocket was blocked');
+        // A filter of the test's own, so the step does not depend on which
+        // hosts the bundled list of the build under test blocks.
+        const before = (await settings()).mbUserFilters;
+        await setSettings({ mbUserFilters: [...before, WS_ONLY_FILTER] });
+        try {
+            await visit(srv.url('site.test', '/ws'));
+            await sleep(500);
+            assert.ok(hit('wsonly.test:' + srv.port + '/site.js'), 'ws-only filter blocked a script from the same host');
+            assert.ok(!hit('ws://pool.wsonly.test'), 'pool websocket reached server');
+            assert.ok(!hit('proxy=ws://'), '?proxy=ws:// websocket reached server');
+            assert.ok(hit('ws://site.test:' + srv.port + '/chat'), 'unrelated websocket was blocked');
+        } finally {
+            await setSettings({ mbUserFilters: before });
+        }
     });
 
     await step('badge counts blocked requests and inline kills (manual badge)', async () => {
