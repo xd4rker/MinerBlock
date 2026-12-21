@@ -40,9 +40,12 @@ export const MINER_STATE = `({
     stopped: window.minerStopped === true,
     mineralt: window.mineraltStopped === true,
     webminerpool: window.wmpStopped === true,
+    wmpFork: window.wmpForkStopped === true,
+    webMiner: window.webMinerStopped === true,
     lookalike: window.lookalikeStopped === true,
     globalsCleared: 'fakeMiner' in window && window.fakeMiner === null
-        && window.fakeMineralt === null && window.fakeWmp === null,
+        && window.fakeMineralt === null && window.fakeWmp === null
+        && window.FakeWebMiner.activeMiner === null,
 })`;
 
 // Hostnames the pages use; drivers must resolve all of them to 127.0.0.1.
@@ -66,6 +69,22 @@ export async function startServer() {
   window.fakeWmp = { addWorker() {}, startMining() {}, totalhashes: 0, stopMining() { window.wmpStopped = true; } };
   // Has isRunning/stop like CoinHive, but no site key: must be left alone.
   window.lookalike = { isRunning() { return false; }, stop() { window.lookalikeStopped = true; } };
+  // opd-ai WebMiner, held only by its class's static field (one level down).
+  window.FakeWebMiner = class {
+    static activeMiner = null;
+    constructor() { this.mining = true; this.stats = {}; this.constructor.activeMiner = this; }
+    isMining() { return this.mining; } getStats() { return {}; } pauseMining() {} resumeMining() {}
+    stop() { window.webMinerStopped = true; }
+  };
+  new FakeWebMiner();
+</script>
+<script>
+  // A Webminerpool fork as easyhash.de's tkefrep.js defines it: top-level
+  // functions with a renamed API, so the miner is the global object itself.
+  function removeWorker() {} function deleteAllWorkers() {} function informWorker() {}
+  function on_servermsg() {} function on_workermsg() {} function addW() {} function EverythingIsLife() {}
+  function stopM() { window.wmpForkStopped = true; }
+  var totalh = 0;
 </script>
 <script src="/lib/coinhive.min.js"></script>
 <script src="http://coinhive.com:${port}/lib/x.js"></script>
@@ -264,15 +283,17 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(r.stopped, 'inline miner not stopped');
     });
 
-    await step('inline miner killer stops CoinHive, Mineralt and Webminerpool, not look-alikes', async () => {
+    await step('inline miner killer stops CoinHive, Mineralt, Webminerpool and WebMiner, not look-alikes', async () => {
         const r = await visit();
         assert.ok(r.stopped, 'CoinHive-style miner not stopped');
         assert.ok(r.mineralt, 'Mineralt-style miner not stopped');
         assert.ok(r.webminerpool, 'Webminerpool-style miner not stopped');
+        assert.ok(r.wmpFork, 'Webminerpool fork made of globals not stopped');
+        assert.ok(r.webMiner, 'WebMiner on a static field not stopped');
         assert.ok(r.globalsCleared, 'miner globals not set to null');
         assert.ok(!r.lookalike, 'look-alike object without a site key was stopped');
         const out = await openPopup();
-        for (const e of ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)']) {
+        for (const e of ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)', 'WebMiner (inline)']) {
             assert.ok(out.rows.includes(e), `popup misses "${e}": [${out.rows.join(', ')}]`);
         }
         await d.openExt('options.html');
@@ -322,7 +343,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         const scripts = ['/lib/coinhive.min.js', 'coinhive.com:', 'cdn.userblocked.test:', '/ok.js'];
         const blocked = scripts.filter((part) => !hits.some((u) => u.includes(part)));
         assert.ok(blocked.length >= 2 && !blocked.includes('/ok.js'), 'blocked: ' + blocked.join(', '));
-        assert.deepEqual([...s.labels].sort(), ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)']);
+        assert.deepEqual([...s.labels].sort(), ['CoinHive (inline)', 'Mineralt (inline)', 'WebMiner (inline)', 'Webminerpool (inline)']);
         assert.equal(s.badge, String(blocked.length + s.labels.length));
     }, { mv: 3, needs: 'actionCount' });
 
@@ -354,7 +375,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         await visit(srv.url('site.test', '/spam'));
         const out = await openPopup();
         assert.deepEqual(out.rows.filter((r) => !KNOWN_INLINE.includes(r)), [], 'forged labels listed: ' + out.rows.join(', '));
-        assert.ok(out.rows.length > 0 && out.rows.length <= 3, `rows: ${out.rows.join(', ')}`);
+        assert.ok(out.rows.length > 0 && out.rows.length <= KNOWN_INLINE.length, `rows: ${out.rows.join(', ')}`);
         assert.equal(Number(out.num), out.rows.length);
         // Nothing is blocked on this page, so the badge is the inline kills alone.
         const tab = await siteTab();

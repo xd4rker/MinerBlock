@@ -15,10 +15,19 @@ function triggerMblockEvent(miner) {
 	document.dispatchEvent(event);
 }
 
+// Webminerpool's worker plumbing. Every fork in docs/miner-census.md keeps
+// these names, also those that rename the start/stop API (perfekt.js:
+// EverythingIsBinary, PerfektStart; easyhash.de tkefrep.js: EverythingIsLife,
+// stopM, totalh).
+const WMP_INTERNALS = ['removeWorker', 'deleteAllWorkers', 'informWorker', 'on_servermsg', 'on_workermsg'];
+
 // One entry per miner family. match() must require several distinctive
 // members, never a lone stop/start: loose shapes stopped React (#5) and
 // googletag (#21). js/utils.js INLINE_LABELS must list every label, or the
-// background drops the event.
+// background drops the event. onGlobal: the family's API can be plain global
+// functions (a classic script's top-level declarations), so the global object
+// itself is checked too. Only for families whose shape cannot pick up the
+// window's own native stop().
 const DETECTORS = [
 	{
 		name: 'Coinhive',
@@ -41,15 +50,103 @@ const DETECTORS = [
 	{
 		name: 'Webminerpool',
 		label: 'Webminerpool (inline)',
+		onGlobal: true,
 		match: (obj) => typeof obj.addWorker === 'function'
 			&& typeof obj.startMining === 'function'
 			&& typeof obj.stopMining === 'function'
 			&& typeof obj.totalhashes === 'number',
 		stop: (obj) => obj.stopMining(),
 	},
+	{
+		name: 'Webminerpool fork',
+		label: 'Webminerpool (inline)',
+		onGlobal: true,
+		match: (obj) => WMP_INTERNALS.every((key) => typeof obj[key] === 'function'),
+		stop: (obj) => {
+			const stop = typeof obj.stopMining === 'function' ? obj.stopMining : obj.stopM;
+			if(typeof stop === 'function') {
+				stop.call(obj);
+			} else {
+				obj.deleteAllWorkers();
+			}
+		},
+	},
+	{
+		// opd-ai/webminer: window.webminer, and always WebMiner.activeMiner.
+		name: 'WebMiner',
+		label: 'WebMiner (inline)',
+		match: (obj) => typeof obj.isMining === 'function'
+			&& typeof obj.getStats === 'function'
+			&& typeof obj.pauseMining === 'function'
+			&& typeof obj.resumeMining === 'function'
+			&& typeof obj.stop === 'function'
+			&& typeof obj.mining === 'boolean'
+			&& obj.stats !== null && typeof obj.stats === 'object',
+		stop: (obj) => obj.stop(),
+	},
 ];
 
+// Delays between scans: miners that start late (after load, on a click, from
+// a lazy bundle) are still caught. The page could restart a miner it holds a
+// reference to; each scan stops it again.
+const SCAN_DELAYS = [2000, 5000, 10000, 30000, 60000];
+
+// Own properties of one global looked at for miners held on a namespace
+// ($.miner, WebMiner.activeMiner). Bounds the cost of huge objects.
+const MAX_CHILDREN = 1000;
+
+// Objects already reported: each miner counts once, however many scans or
+// paths find it.
+const reported = new WeakSet();
+
+function isObject(value) {
+	return value !== null && (typeof value === 'object' || typeof value === 'function');
+}
+
+// Stops obj if a detector matches it, then clears the reference to it.
+// Returns true if one matched.
+function check(obj, clear, onGlobal) {
+	for(const detector of DETECTORS) {
+		if((onGlobal && !detector.onGlobal) || !detector.match(obj)) {
+			continue;
+		}
+		console.log('[+] ' + detector.name + ' miner found, stopping...');
+		detector.stop(obj);
+		if(clear) {
+			try { clear(); } catch(mberr) {}
+		}
+		if(!reported.has(obj)) {
+			reported.add(obj);
+			triggerMblockEvent(detector.label);
+		}
+		return true;
+	}
+	return false;
+}
+
+// Checks the object-valued own data properties of obj. Accessors are left
+// alone: reading them would run page code.
+function checkChildren(obj) {
+	if(Array.isArray(obj)) {
+		return;
+	}
+	const keys = Object.keys(obj);
+	for(let i = 0; i < keys.length && i < MAX_CHILDREN; i++) {
+		try {
+			const desc = Object.getOwnPropertyDescriptor(obj, keys[i]);
+			const child = desc && desc.value;
+			if(isObject(child) && child !== page && child !== obj) {
+				check(child, () => { obj[keys[i]] = null; });
+			}
+		} catch(mberr) {}
+	}
+}
+
 function scan() {
+	try {
+		check(page, null, true);
+	} catch(mberr) {}
+
 	for(let name in page) {
 
 		if(name === 'webkitStorageInfo') {
@@ -57,20 +154,30 @@ function scan() {
 		}
 
 		try {
-			for(const detector of DETECTORS) {
-				const obj = page[name];
-				if(obj && detector.match(obj)) {
-					console.log('[+] ' + detector.name + ' miner found, stopping...');
-					detector.stop(obj);
-					page[name] = null;
-					triggerMblockEvent(detector.label);
-					break;
-				}
+			const obj = page[name];
+			// window, self, frames: the global object, checked above.
+			if(!isObject(obj) || obj === page) {
+				continue;
+			}
+			if(!check(obj, () => { page[name] = null; })) {
+				checkChildren(obj);
 			}
 		} catch(mberr) {}
 	}
 }
 
-setTimeout(scan, 2000);
+function scanLater(i) {
+	setTimeout(() => {
+		scan();
+		if(i + 1 < SCAN_DELAYS.length) {
+			scanLater(i + 1);
+		}
+	}, SCAN_DELAYS[i]);
+}
+
+scanLater(0);
+if(document.readyState !== 'complete') {
+	page.addEventListener('load', scan, { once: true });
+}
 
 }());

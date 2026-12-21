@@ -33,9 +33,9 @@ test('every INLINE_LABELS string is what js/minerkill.js reports', () => {
     const calls = [...minerkill.matchAll(/(?<!function )triggerMblockEvent\(([^)]*)\)/g)].map((m) => m[1]);
     assert.deepEqual(calls, ['detector.label']);
     // ... and those labels are exactly INLINE_LABELS.
-    const reported = [...minerkill.matchAll(/^\s*label: '([^']+)',$/gm)].map((m) => m[1]);
-    assert.equal(utils.INLINE_LABELS.length, 3);
-    assert.deepEqual(reported.sort(), [...utils.INLINE_LABELS].sort());
+    const reported = new Set([...minerkill.matchAll(/^\s*label: '([^']+)',$/gm)].map((m) => m[1]));
+    assert.equal(utils.INLINE_LABELS.length, 4);
+    assert.deepEqual([...reported].sort(), [...utils.INLINE_LABELS].sort());
 });
 
 test('normalizeWhiteList lowercases, trims and de-duplicates MV2 entries', () => {
