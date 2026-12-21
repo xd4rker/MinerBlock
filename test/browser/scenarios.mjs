@@ -42,10 +42,12 @@ export const MINER_STATE = `({
     webminerpool: window.wmpStopped === true,
     wmpFork: window.wmpForkStopped === true,
     webMiner: window.webMinerStopped === true,
+    cryptoLoot: window.crltStopped === true,
+    lexical: window.lexicalStopped === true,
     lookalike: window.lookalikeStopped === true,
     globalsCleared: 'fakeMiner' in window && window.fakeMiner === null
         && window.fakeMineralt === null && window.fakeWmp === null
-        && window.FakeWebMiner.activeMiner === null,
+        && window.FakeWebMiner.activeMiner === null && window.miner === null,
 })`;
 
 // Hostnames the pages use; drivers must resolve all of them to 127.0.0.1.
@@ -77,6 +79,10 @@ export async function startServer() {
     stop() { window.webMinerStopped = true; }
   };
   new FakeWebMiner();
+  // CryptoLoot 4.9.x: its stop() calls the instance by its global name, so
+  // the miner killer must stop it before it clears the global.
+  var miner = { _siteKey: 'k', isRunning() { return true; }, _emit() {},
+    stop() { miner._emit('close'); window.crltStopped = true; } };
 </script>
 <script>
   // A Webminerpool fork as easyhash.de's tkefrep.js defines it: top-level
@@ -94,6 +100,13 @@ export async function startServer() {
         '/frame': () => `<!doctype html><title>frame</title>
 <iframe src="http://frame.test:${port}/inner"></iframe>`,
         '/inner': () => `<!doctype html><script src="/lib/coinhive.min.js"></script>`,
+        // A top-level const miner (webturtle; CryptoLoot works with one too): no
+        // window property, only a name in the global lexical scope.
+        '/lexical': () => `<!doctype html><title>lexical</title>
+<script>
+  const miner = { _siteKey: 'k', isRunning() { return true; }, _emit() {},
+    stop() { miner._emit('close'); window.lexicalStopped = true; } };
+</script>`,
         // A websocket-only filter (WS_ONLY_FILTER) must block the socket but
         // not ordinary requests to the same host.
         '/ws': () => `<!doctype html><title>ws</title>
@@ -290,6 +303,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(r.webminerpool, 'Webminerpool-style miner not stopped');
         assert.ok(r.wmpFork, 'Webminerpool fork made of globals not stopped');
         assert.ok(r.webMiner, 'WebMiner on a static field not stopped');
+        assert.ok(r.cryptoLoot, 'CryptoLoot-style var miner not stopped (or its stop() threw)');
         assert.ok(r.globalsCleared, 'miner globals not set to null');
         assert.ok(!r.lookalike, 'look-alike object without a site key was stopped');
         const out = await openPopup();
@@ -297,6 +311,11 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
             assert.ok(out.rows.includes(e), `popup misses "${e}": [${out.rows.join(', ')}]`);
         }
         await d.openExt('options.html');
+    });
+
+    await step('inline miner killer stops a top-level const miner', async () => {
+        const r = await visit(srv.url('site.test', '/lexical'));
+        assert.ok(r.lexical, 'const miner not stopped: the MAIN-world script does not see the page\'s lexical globals');
     });
 
     await step('miner script inside a third-party iframe is blocked', async () => {

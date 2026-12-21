@@ -73,6 +73,20 @@ function webMinerClass() {
     return WebMiner;
 }
 
+// CryptoLoot as its 4.9.x builds define it (decoded from crypto-loot.com
+// miner.min.js 4.9.8, cryptoloot.pro crlt.js 4.9.4 and thepiratebay.org
+// tpb.js, issue #43): the constructor sets _siteKey, isRunning and stop are
+// prototype methods, and stop() kills the module's workers and socket and then
+// calls the instance by its global name, `miner`. `state.killed` stands for
+// the module's private workers.
+function cryptoLootClass(context, state) {
+    function Miner(siteKey, params) { this.params = params || {}; this._siteKey = siteKey; this._threads = []; }
+    Miner.prototype.isRunning = function () { return this._threads.length > 0; };
+    Miner.prototype._emit = function (ev) { state.emitted.push(ev); };
+    Miner.prototype.stop = function () { state.killed = true; vm.runInContext('miner', context)._emit('close'); };
+    return { Anonymous: (key, params) => new Miner(key, params) };
+}
+
 test('scans at 2 s, then 5, 10, 30 and 60 s after the one before', () => {
     const miner = coinhive();
     const { events, timers, listeners } = load({ fakeMiner: miner });
@@ -231,6 +245,52 @@ test('one level deep only, no accessors, no arrays', () => {
     assert.equal(getterRead, false);
     assert.equal(inArray.stopped, false);
     assert.deepEqual(events, []);
+});
+
+test('CryptoLoot as `var miner`: stopped before the global is cleared (its stop() needs it)', () => {
+    const state = { killed: false, emitted: [] };
+    const { events, timers, context } = load();
+    context.CRLT = cryptoLootClass(context, state);
+    vm.runInContext("var miner = CRLT.Anonymous('key', { threads: 2 });", context);
+    runTimers(timers);
+    assert.equal(state.killed, true);
+    assert.deepEqual(state.emitted, ['close'], 'stop() ran to the end');
+    assert.equal(context.miner, null);
+    assert.deepEqual(events.map((e) => e.detail), ['CoinHive (inline)']);
+});
+
+test('CryptoLoot or webturtle as a top-level let/const miner: found by name', () => {
+    for (const decl of ['let', 'const']) {
+        const state = { killed: false, emitted: [] };
+        const { events, timers, context } = load();
+        context.CRLT = cryptoLootClass(context, state);
+        vm.runInContext(`${decl} miner = CRLT.Anonymous('key');`, context);
+        assert.equal('miner' in context, false, 'not a global object property');
+        runTimers(timers);
+        assert.equal(state.killed, true, decl);
+        assert.deepEqual(state.emitted, ['close'], decl);
+        // A let is cleared; a const can't be, and stays stopped.
+        assert.equal(vm.runInContext('miner', context) === null, decl === 'let', decl);
+        assert.deepEqual(events.map((e) => e.detail), ['CoinHive (inline)'], decl);
+        // Rescans stop it again but report it once.
+        runTimers(timers);
+        assert.equal(events.length, 1, decl);
+    }
+});
+
+test('a `miner` that is no miner, or not yet initialised, is left alone', () => {
+    const { events, timers, context } = load();
+    vm.runInContext('let miner = { stop() { globalThis.wrong = true; } };', context);
+    runTimers(timers);
+    assert.equal(context.wrong, undefined);
+    assert.deepEqual(events, []);
+
+    // A let whose initialiser threw stays uninitialised: reading it throws.
+    const second = load({ zMiner: coinhive() });
+    assert.throws(() => vm.runInContext('let miner = (() => { throw new Error(); })();', second.context));
+    runTimers(second.timers);
+    assert.deepEqual(second.events.map((e) => e.detail), ['CoinHive (inline)']);
+    assert.equal(second.timers.length, 1, 'the scan did not throw: the next one is scheduled');
 });
 
 test('the global object is only checked for the Webminerpool families', () => {

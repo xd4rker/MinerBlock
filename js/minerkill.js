@@ -142,6 +142,22 @@ function checkChildren(obj) {
 	}
 }
 
+// CryptoLoot's library calls its instance by the bare name `miner`, and
+// webturtle declares `const miner`. A top-level let/const is no window
+// property, so the scan below can't see it; this script shares the page's
+// global lexical scope, so the name itself is looked up. `var miner` is a
+// window property and found by the scan.
+function checkLexical() {
+	try {
+		// typeof is safe for an undeclared name; reading a let before its
+		// declaration ran throws (caught).
+		const obj = typeof miner === 'undefined' ? undefined : miner;
+		if(isObject(obj) && obj !== page) {
+			check(obj, () => { miner = null; });
+		}
+	} catch(mberr) {}
+}
+
 function scan() {
 	try {
 		check(page, null, true);
@@ -164,6 +180,8 @@ function scan() {
 			}
 		} catch(mberr) {}
 	}
+
+	checkLexical();
 }
 
 function scanLater(i) {
