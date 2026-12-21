@@ -18,7 +18,7 @@ Phase 0 of `docs/plan-increase-miner-support.md`. **Status: partial.** This cove
 | Coinhive clones (own brand, Coinhive code) | 28 | 34 | 2017-09 – 2020-01 | CoinHive 19/34 | 8 | yes | `coin-have.com`, `ppoi.org` (Project Poi), `coinerra`, `coinblind`, `rocks.io`, `coinlab`, `minero.cc`/`minero.pw`, `monerominer.rocks`, `hide.ovh`, `cloudcoins.co`, `*.now.sh` CDNs, Coinhive copies renamed `jquery-3.2.1.min.js`. The rest are their worker/wasm files, which carry no instance. |
 | Webminerpool, incl. perfekt / EverythingIsBinary forks | 21 | 24 | 2018-01 – **2026-04** | Webminerpool 11/24 | 5 | yes | `webmr.js`, `wmp.js`, `nerohut`, `minexmr.stream`, `swiftmining.win`, `webminerpool.com`, the `perfekt.js?perfekt=wss://…` forks (`eth-pocket.de`, `myeffect.net`, `thelifeisbinary.netlify.com`), and **`easyhash.de`**: `tkefrep.js` (captured 2024-04, what webturtle loads) and `mmh.js?…?perfekt=wss://…` (900 KB, captured **2026-04**). The only family here still demonstrably served. Its forks rename the globals (`EverythingIsLife`, `stopM`, `totalh`), so the current detector misses them. |
 | Mineralt | 20 | 13 | 2018-01 – 2019-02 | Mineralt 13/13 | 13 | yes | Mostly video-hoster players (`estream`, `vidoza`, `vidto.me`, `flowplayer.space`, `gofile.io`, `cinemafacil.com`) and `bjorksta.men/am.rel.js`. Obfuscated but member names are plain. |
-| CryptoLoot | 8 | 13 | 2017-10 – 2019-03 | unknown | 9 | yes | `crypto-loot.com`, `cryptoloot.pro`, `webmine.pro`, `gitgrub.pro/lib/crypta.js`, `cookiescript.info`, `verifypow.com` captcha. Its builds hide every member name. Internally it is Webminerpool-derived (`CRLT.addWorker`) with a Coinhive-style API (`_emit`). Issue #43 is this family (see below). |
+| CryptoLoot | 8 | 13 | 2017-10 – 2019-03 | CoinHive, all 7 decoded builds (see below) | 9 | yes | `crypto-loot.com`, `cryptoloot.pro`, `webmine.pro`, `gitgrub.pro/lib/crypta.js`, `cookiescript.info`, `verifypow.com` captcha. Its builds hide every member name in string tables. Internally it is Webminerpool-derived (`CRLT.addWorker`) with a Coinhive-style API (`_emit`). Issue #43 is this family (see below). |
 | CoinHive (official) | 4 | 8 | 2017-09 – 2021-10 | match (manual check) | 0 | yes | `coinhive.com`, `coin-hive.com`, `authedmine.com`, `cnhv.co`. The census download picked UI, captcha, asm.js and wasm files; `coinhive.min.js` (fetched separately, 2018-03) has `isRunning`, `stop` and `_siteKey`, so the current detector matches it. Service shut down March 2019. |
 | CryptoNoter (`processor.js`) | 3 | 3 | 2018-02 – 2018-12 | CoinHive 3/3 | 1 | yes | `minercry.pt`, `coinwebmining.com`, `nerdorium.org`. A self-hosted Coinhive clone. |
 | JSEcoin | 2 | 3 | 2018-11 – 2020-02 | no | 1 | yes | `load.jsecoin.com` loader and a `drupalupdates.tk` copy. |
@@ -31,7 +31,7 @@ Phase 0 of `docs/plan-increase-miner-support.md`. **Status: partial.** This cove
 | Issue | Site | Finding |
 |---|---|---|
 | #41 | mine4.com | `stratum/miner.php?u=…` is a 536-byte loader that `document.write`s `stratum/worker/work_manager.php?u=…`, which the Wayback Machine doesn't have. Unknown family. Not in `filters.txt`. |
-| #43 | thepiratebay.org/recent (Dec 2019) | `static/js/tpb.js` (771 KB) bundles an obfuscated CryptoLoot miner: `new Worker(CRLT[…])`, `CRLT.addWorker`, and a global `miner` with Coinhive's `_emit`. `filters.txt` now blocks `*/static/js/tpb.js*`. Whether `miner` matches the Coinhive shape can't be told without running it. |
+| #43 | thepiratebay.org/recent (Dec 2019) | `static/js/tpb.js` (771 KB) bundles an obfuscated CryptoLoot miner: `new Worker(CRLT[…])`, `CRLT.addWorker`, and a global `miner` with Coinhive's `_emit`. `filters.txt` now blocks `*/static/js/tpb.js*`. Decoded (see "CryptoLoot, decoded" below): a 4.9.x CryptoLoot build, and its instance matches the CoinHive shape. The file only defines the library; the archived page doesn't create the instance, so where it was created isn't known. |
 | #44 | webmine.cz | The provider's homepage has no miner; its miner scripts (above) and sockets are blocked. |
 | #57 | cryptotabbrowser.com | Marketing and tracking scripts only (`tr.cryptobrowser.site/js/cttr.js`, `index_v2.js`). It advertises a mining browser; no miner in the page. Nothing to add. |
 
@@ -39,14 +39,34 @@ Phase 0 of `docs/plan-increase-miner-support.md`. **Status: partial.** This cove
 
 See the table in the plan's Context. None of them is in the census data because `filters.txt` predates them, except `easyhash.de` (webturtle's backend, counted under Webminerpool above). Only the HTTP Archive query can say how widely they're deployed.
 
+## CryptoLoot, decoded (2026-12-21)
+
+The census couldn't tell CryptoLoot's runtime shape because its builds keep every name in an obfuscated string table. Seven builds were decoded as text: the string table read from the file, its rotation and its accessor (plain, base64, or base64 plus RC4 with a key at each call site) reimplemented in a separate script, and every accessor call replaced by its string. Nothing from the files was run.
+
+| Build | Encoding | `this._siteKey =` in constructor | `isRunning`, `stop` on the prototype | Factory |
+|---|---|---|---|---|
+| `crypto-loot.com/lib/miner.min.js?ver=4.9.8` | base64 + RC4 | yes | yes | `CryptoLoot.Anonymous` |
+| `cryptoloot.pro/lib/crlt.js?ver=4.9.4` | base64 + RC4 | yes | yes | `CRLT.Anonymous` |
+| `webmine.pro/lib/crlt.js?ver=4.9.4` | base64 | yes | yes | `CRLT.Anonymous` |
+| `thepiratebay.org/static/js/tpb.js` (Dec 2019, issue #43) | base64 | yes | yes | `CRLT.Anonymous` |
+| `gitgrub.pro/lib/crypta.js` | hex strings | yes | yes | `CRLT.Anonymous` |
+| `directprimal.com/assets/ads.min.js`, `cookiescript.info/libs/cookiescript.min.js` | hex strings | yes | yes | `CryptoLoot.Anonymous` |
+
+- **The CoinHive detector matches every one**, so CryptoLoot needs no detector of its own.
+- **From 4.9.x on, the code calls its instance by the bare name `miner`**, for example in `stop()` (`kill(); miner._emit('close')`), in the socket's `onopen`, and in `getTotalHashes`. So the library only works if the page holds the instance as `miner`.
+  - `var miner` is a `window` property, and the scan finds it. `stop()` has to run before the global is cleared, which is the scan's order.
+  - `let miner` or `const miner` is not on `window`. The MAIN-world script shares the page's global lexical scope (checked in Chromium, Firefox and Firefox ESR), so `minerkill.js` now also looks up the name `miner` itself. That also covers webturtle's `const miner`.
+- **Not decoded:** `crypto.csgocpu.com/crypto.js`, which is packed with `eval(function(p,a,c,k,e,r)…)` and would need the packer reimplemented. Also left out are the three small UI and captcha files, which carry no miner.
+- **Tests:** a fake with this shape, including the `stop()` that calls `miner._emit`, is in `test/unit/minerkill.test.mjs` and on the e2e `/` page; a `const miner` is on the e2e `/lexical` page.
+
 ## What this means for Phase 2
 
 - The three current detectors already target the biggest identified families: Coinhive and its clones (35 hosts incl. CryptoNoter), Webminerpool (21) and Mineralt (20). Every family here is also on the blocklist, which is why they were found.
 - The largest group, the unidentified obfuscated family (34 hosts), can't get a shape detector: its member names are encrypted. The wildcard filters cover it on any domain.
 - **Gap worth closing:** Webminerpool forks that rename the API (`EverythingIsLife` / `stopM` / `totalh`). They are the one family still served in 2026 (`easyhash.de`), and they also cover webturtle. This matches the plan's Phase 2 webturtle item.
-- **Unknown:** CryptoLoot's runtime shape. Check it in the e2e browser with a fake built from its documented API (`CRLT.Anonymous`), not by running its code.
+- **CryptoLoot:** covered by the CoinHive detector (decoded above). The one gap was an instance held as a top-level `let`/`const miner`, now looked up by name.
 - The free sources can't rank the modern families. That ranking needs the HTTP Archive query; until then, Phase 2 should do the Webminerpool-fork detector and opd-ai (reachable, documented), and leave Nimiq at low priority.
 
 ## Reproducing
 
-The collector, classifier and grouping scripts are kept locally for now and are not in the repo. Re-running needs Node ≥ 20 and about 9–10 hours, because the Wayback Machine has to be queried slowly. Node's `fetch` doesn't work for the downloads: it always sends `sec-fetch-mode: cors`, and Wayback playback answers every request carrying it with HTTP 429, so the collector uses `node:https`.
+The collector, classifier and grouping scripts are kept locally for now and are not in the repo. Re-running needs Node ≥ 20 and about 9–10 hours, because the Wayback Machine has to be queried slowly. Node's `fetch` doesn't work for the downloads: it always sends `sec-fetch-mode: cors`, and Wayback playback answers every request carrying it with HTTP 429, so the collector uses `node:https`. The decoder used for the CryptoLoot section (`deobfuscate.mjs`) is kept locally with them.

@@ -70,7 +70,8 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 - opd-ai `WebMiner`: label `WebMiner (inline)`.
 - One-level scan: own data properties of each global, no getters, no arrays, at most 1000 keys.
 - Rescans after 2, 5, 10, 30 and 60 s (cumulative 107 s), and on `load` if injected earlier. Each object is reported once; a rescan stops a restarted miner again.
-- Left: Nimiq (low priority). CryptoLoot's runtime shape (census: check with a fake built from `CRLT.Anonymous` in the e2e browser).
+- CryptoLoot (commit `7ff2aef`): seven builds decoded as text (see the census). The CoinHive detector matches all of them. Its code calls the instance by the bare name `miner`, so `minerkill.js` now also looks up a top-level `let`/`const miner` by name. The MAIN-world script shares the page's global lexical scope in Chromium, Firefox and Firefox ESR, which answers the webturtle question above: `const miner` is reached that way too.
+- Left: Nimiq (low priority).
 
 ## Phase 3: Family-agnostic check
 **`js/minerkill.js`** now runs at `document_start`, so hooks are in place before page scripts run:
