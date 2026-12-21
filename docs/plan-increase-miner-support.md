@@ -29,6 +29,8 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
      - #57 cryptotabbrowser.com has only marketing and tracking scripts: it advertises a mining browser and has no miner in the page.
 4. Output: `docs/miner-census.md`, a table of family, share, signature and whether we cover it. `docs/` is already in the webExt ignore list, so it stays out of the package. This table decides which detectors Phase 2 adds.
 
+**Status:** steps 1, 3 and 4 done for the free sources (`docs/miner-census.md`). Step 2, the HTTP Archive query, still waits on gcloud (not installed as of 2026-12-21) and the GCP project ID.
+
 ## Phase 1: Refactor the detection layer (no change in behaviour)
 **`js/minerkill.js`**
 - Replace the three copied blocks with a `DETECTORS` array of `{label, match(obj), stop(obj)}` and one scan loop over the `window` globals.
@@ -61,6 +63,14 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
   - add its label to `utils.INLINE_LABELS` in `js/utils.js`, or the background drops it (`js/background.js:514`)
   - add a fake and a look-alike to the unit test, and to the `/` page and `MINER_STATE` in `test/browser/scenarios.mjs`
   - update the label lists in the e2e asserts (`scenarios.mjs:262-312`) and in `test/unit/background.test.mjs:457`
+
+**Status:** first part done on branch `feat/more-detectors` (commit `017b7ac`, based on `refactor/minerkill-detectors`). `npm test`, `npm run test:browser`, `npm run test:firefox` (stable and ESR) pass; lint has only the known warnings.
+- Webminerpool forks: the archived perfekt.js files and `tkefrep.js` show two lineages. perfekt keeps `stopMining`/`totalhashes` but has `addWorkers` and `EverythingIsBinary`/`PerfektStart`. tkefrep renames them to `addW`, `EverythingIsLife`, `stopM`, `totalh`. Every one keeps `removeWorker`, `deleteAllWorkers`, `informWorker`, `on_servermsg`, `on_workermsg`, so the new detector matches those five and stops with `stopMining`, `stopM`, or else `deleteAllWorkers()`. Same label as Webminerpool. This also covers webturtle, so the `TurtleMiner` probe is dropped. Caveat: in the obfuscated forks the functions are assigned in encrypted code. That they end up on `window` as functions follows from their top-level `var` declarations, but it hasn't been seen at runtime.
+- Webminerpool's API is top-level functions, so the miner is the global object itself. The old scan only reached it through `window`/`self`/`frames` (nulling `self` on the way). The global object is now checked directly, by the Webminerpool detectors only, because the other shapes could match the window's native `stop()`. The aliases are skipped.
+- opd-ai `WebMiner`: label `WebMiner (inline)`.
+- One-level scan: own data properties of each global, no getters, no arrays, at most 1000 keys.
+- Rescans after 2, 5, 10, 30 and 60 s (cumulative 107 s), and on `load` if injected earlier. Each object is reported once; a rescan stops a restarted miner again.
+- Left: Nimiq (low priority). CryptoLoot's runtime shape (census: check with a fake built from `CRLT.Anonymous` in the e2e browser).
 
 ## Phase 3: Family-agnostic check
 **`js/minerkill.js`** now runs at `document_start`, so hooks are in place before page scripts run:
