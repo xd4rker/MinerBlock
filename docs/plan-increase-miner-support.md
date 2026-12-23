@@ -72,7 +72,7 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 - Rescans after 2, 5, 10, 30 and 60 s (cumulative 107 s), and on `load` if injected earlier. Each object is reported once; a rescan stops a restarted miner again.
 - CryptoLoot (commit `7ff2aef`): seven builds decoded as text (see the census). The CoinHive detector matches all of them. Its code calls the instance by the bare name `miner`, so `minerkill.js` now also looks up a top-level `let`/`const miner` by name. The MAIN-world script shares the page's global lexical scope in Chromium, Firefox and Firefox ESR, which answers the webturtle question above: `const miner` is reached that way too.
 - Nimiq (commit `7b31917`): `startWork`/`stopWork` and the prototype getters `working` (boolean), `hashrate` (number) and `throttleWait` or `numBlocksMined` (number), as read from core-js `Miner.js`/`BasePoolMiner.js`. Stopped with `stopWork()`, plus `disconnect()` for pool miners, because they reconnect to the pool by themselves otherwise. Found as `$.miner` (nimiq/web-miner and wp-nimiq both set `window.$`). Label `Nimiq (inline)`. The archived core-js README confirms the move to proof-of-stake.
-- Phase 2 is complete. Next: Phase 3.
+- Phase 2 is complete.
 
 ## Phase 3: Family-agnostic check
 **`js/minerkill.js`** now runs at `document_start`, so hooks are in place before page scripts run:
@@ -90,7 +90,20 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 
 **`js/background.js` `minerKillScript()`:** set `runAt: 'document_start'`. Keep the single `MINERKILL_ID` registration. The existing update-in-place path in `applyMinerKill()` moves current installs over without a gap. Change the expected `runAt` in `test/unit/background.test.mjs:314`.
 
+**Status:** done on branch `feat/agnostic-hooks` (commit `2881ebb`, based on `feat/more-detectors`). `npm test`, `npm run test:browser`, `npm run test:firefox` (stable and ESR) pass. Lint now has 11 warnings: the new one is `COINMINER_USAGE_DETECTED` on the signature regex in `minerkill.js`, the same warning the filter lists already raise. What differs from the plan above:
+- Labels: `Miner socket (inline)` and `Miner worker (inline)`, not `Stratum miner (inline)`. Not every protocol is stratum.
+- Messages that count: a stratum `login` only with `login`, `pass` and `agent` (an app's own `login` with a user name and password is left alone); `submit` only with a share (`job_id`, hex `nonce`, 64-hex `result`); `mining.subscribe`/`authorize`/`submit`; Coinhive `auth` with `site_key` and `type`, or a share; the Webminerpool `handshake` (`login`, `pool`, `version`) and `solved` share, which the plan did not list; Nimiq `register`; cpu-web-miner `start`; Duino `JOB,`. Messages longer than 4 KiB are skipped.
+- The stateful checks (Nimiq `share`, a cpu-web-miner `submit` after `start`) are dropped. The hook is in place before the first message, so the login or `start` already closes the socket.
+- A miner socket also terminates every Worker the page started and runs a scan at once, because closing the socket leaves the workers hashing the last job. This is collateral for a page's other workers; the whitelist is the way out.
+- Worker scripts: `data:` URLs are decoded, and `blob:` URLs are read from the Blob remembered by `URL.createObjectURL` (media blobs skipped, revoked URLs forgotten, at most 100). Signatures: `cryptonight_hash`, `cn_slow_hash`, `hash_cn`, `_cwm_*`, `_nimiq_argon2_target`. opd-ai's `randomx` is too generic for a script search; its shape detector covers it.
+- The page-world `WebAssembly` hook is dropped. No family hashes in the main thread.
+- The hooks are Proxies of the native functions, so `toString`, `name` and `length` still look native, and builtins (`Reflect.apply`, `JSON.parse`, `atob`, `Blob.prototype.text`, the native `close`/`terminate`) are taken before page scripts run. A page can still get a clean `WebSocket` from a same-origin iframe, since `allFrames` is false.
+- Scans also run on `DOMContentLoaded`.
+- e2e: the test server accepts sockets to `/pool` and `/chat` and records their text messages. `/hooks` checks that the pool login never arrives and the chat login does; `/workers` checks the `data:` and `blob:` miner workers and a plain one.
+
 **Open item:** `allFrames: false` means miners in iframes are still only caught by the blocklist. Change it only if the census shows iframe miners are common. duco.js is one: it mines in a same-origin `webminer.html` iframe.
+
+Next: Phase 4.
 
 ## Phase 4: False-positive check and docs
 - New `test/browser/fp-crawl.mjs` (manual, not in CI):
