@@ -131,10 +131,12 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 | opd-ai WebMiner | WebMiner detector, protocol (stratum login with `agent`) |
 | cpu-web-miner | protocol (socket.io `start`), `data:` worker signature (`_cwm_*`) |
 | Unidentified obfuscated wasm miner (34 hosts) | blocklist only (host entries and `*n.2.1.js*` wildcards). Names are encrypted, so no shape; whether its socket messages match a known protocol is unknown |
-| duco.js / Duino | not covered inline: it mines in a same-origin iframe and opens its socket in a Worker, both out of reach with `allFrames: false`. The `JOB,` check only helps a Duino miner that sends from the page. Needs filters for `magi.duinocoin.com` and `*/webminer.html?username=*` (not yet in `filters.txt`) |
+| duco.js / Duino | blocklist: `*/webminer.html?username=*` (the hidden iframe), `*/js/webminer/worker-*.js*`, `wss://server.duinocoin.com/ws*` (the worker's socket bridge, web miner v5.4), `server.duinocoin.com/legacy_job*` (its HTTP fallback), `wss://magi.duinocoin.com/*`. The rest of `server.duinocoin.com` is the wallet and API and stays reachable. Not covered inline: the miner runs in an iframe and opens its socket in a Worker. The `JOB,` check only helps a Duino miner that sends from the page |
 | JSEcoin, webmine.cz, single-host miners, mine4.com (#41) | blocklist only (mine4.com not even that) |
 
-Still open: the HTTP Archive query (Phase 0 step 2), the Duino filters, and `allFrames`.
+The plan's `wss://magi.duinocoin.com:14808` was out of date: the live worker (`worker-k9p2.js`, checked 2026-12-23) talks to `wss://server.duinocoin.com/ws` and falls back to HTTP `legacy_job`. Duino filters added on `feat/agnostic-hooks`.
+
+Still open: the HTTP Archive query (Phase 0 step 2) and `allFrames`.
 
 ## Verification
 - Every phase: `npm test` (rules check, unit tests including the new `minerkill.test.mjs`), `npm run test:browser`, `npm run test:firefox` (stable and ESR), `npm run lint` (only the known warnings).
