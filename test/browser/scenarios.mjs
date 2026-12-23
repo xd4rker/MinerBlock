@@ -60,7 +60,7 @@ export const MINER_STATE = `({
 // Hostnames the pages use; drivers must resolve all of them to 127.0.0.1.
 export const HOSTS = [
     'site.test', 'other.test', 'frame.test', 'coinhive.com', 'cdn.userblocked.test',
-    'wsonly.test', 'pool.wsonly.test',
+    'wsonly.test', 'pool.wsonly.test', 'server.duinocoin.com',
     'xn--mnchen-3ya.de', // münchen.de, for the IDN user filter
 ];
 
@@ -170,6 +170,16 @@ export async function startServer() {
 <script>
   for (let i = 0; i < 200; i++) document.dispatchEvent(new CustomEvent('minerBlocked', { detail: 'forged ' + i }));
   for (const l of ${JSON.stringify(KNOWN_INLINE)}) document.dispatchEvent(new CustomEvent('minerBlocked', { detail: l }));
+</script>`,
+        // duco.js's hidden iframe, the official Duino-Coin worker and its HTTP
+        // fallback: all blocked by the bundled list. The API call duco.js
+        // makes for stats must load.
+        '/duino': () => `<!doctype html><title>duino</title>
+<iframe style="display:none" src="/webminer.html?username=u&threads=1&rigid=duco.js&keyinput="></iframe>
+<script>
+  new Worker('http://site.test:${port}/js/webminer/worker-k9p2.js?v=5.4.4');
+  fetch('http://server.duinocoin.com:${port}/legacy_job?u=u&i=x&nocache=1').catch(() => {});
+  fetch('http://server.duinocoin.com:${port}/users/u').catch(() => {});
 </script>`,
         // A script from an IDN host, blocked by the user filter "*://*.münchen.de/*".
         '/idn': () => `<!doctype html><title>idn</title>
@@ -408,6 +418,15 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(out.rows.includes('Miner worker (inline)'), `popup misses the worker: [${out.rows.join(', ')}]`);
         assert.ok(!out.rows.includes('Miner socket (inline)'), `socket counted on the workers page: [${out.rows.join(', ')}]`);
         await d.openExt('options.html');
+    });
+
+    await step('Duino-Coin web miner: iframe, worker and HTTP fallback blocked, API not', async () => {
+        await visit(srv.url('site.test', '/duino'));
+        assert.ok(hit('/duino'), 'page did not load');
+        assert.ok(!hit('webminer.html'), 'webminer.html iframe reached the server');
+        assert.ok(!hit('/js/webminer/worker-'), 'web miner worker reached the server');
+        assert.ok(!hit('/legacy_job'), 'legacy_job fallback reached the server');
+        assert.ok(hit('server.duinocoin.com:' + srv.port + '/users/u'), 'the API call was blocked');
     });
 
     await step('miner script inside a third-party iframe is blocked', async () => {

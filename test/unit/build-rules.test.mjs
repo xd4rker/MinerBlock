@@ -13,3 +13,23 @@ test('build skips comments, blanks and duplicates; IDs are sequential', () => {
     assert.deepEqual(rules.map((r) => r.id), [1, 2]);
     assert.deepEqual(JSON.parse(out.index), { 1: 'a.com', 2: 'miner.js' });
 });
+
+test('bundled ruleset blocks the Duino-Coin web miner, not its wallet or API', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { createRequire } = await import('node:module');
+    const dnr = createRequire(import.meta.url)('../../js/dnr.js');
+    const rules = JSON.parse(readFileSync(new URL('../../rules/filters.json', import.meta.url), 'utf8'));
+    const matchers = rules.map((r) => dnr.compileCondition(r.condition));
+    const blocked = (url, type) => matchers.some((m) => m(url, type));
+    // duco.js: a hidden iframe of a self-hosted copy; the official web
+    // miner's worker, its WebSocket bridge and its HTTP fallback.
+    assert.ok(blocked('https://site.example/webminer.html?username=u&threads=1&rigid=duco.js&keyinput=', 'sub_frame'));
+    assert.ok(blocked('https://server.duinocoin.com/js/webminer/worker-k9p2.js?v=5.4.4', 'script'));
+    assert.ok(blocked('wss://server.duinocoin.com/ws', 'websocket'));
+    assert.ok(blocked('https://server.duinocoin.com/legacy_job?u=u&i=x&nocache=1', 'xmlhttprequest'));
+    assert.ok(blocked('wss://magi.duinocoin.com:14808/', 'websocket'));
+    // duco.js's own API calls and the wallet stay reachable.
+    assert.ok(!blocked('https://server.duinocoin.com/users/u', 'xmlhttprequest'));
+    assert.ok(!blocked('https://server.duinocoin.com/', 'sub_frame'));
+    assert.ok(!blocked('https://wallet.duinocoin.com/', 'sub_frame'));
+});
