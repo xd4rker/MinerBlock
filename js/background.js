@@ -213,7 +213,7 @@ function minerKillScript(settings) {
 		js: ['js/minerkill.js'],
 		matches: PAGE_MATCHES,
 		excludeMatches: whitelistDomains(settings).map(function(d) { return '*://' + d + '/*'; }),
-		runAt: 'document_idle',
+		runAt: 'document_start',
 		world: 'MAIN',
 		allFrames: false
 	};

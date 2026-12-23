@@ -16,6 +16,7 @@
 // was blocked.
 
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
@@ -46,6 +47,11 @@ export const MINER_STATE = `({
     nimiq: window.nimiqStopped === true && window.nimiqDisconnected === true,
     lexical: window.lexicalStopped === true,
     lookalike: window.lookalikeStopped === true,
+    poolClosed: window.poolClosed === true,
+    chatOpen: window.chatOpen === true,
+    minerWorkerAlive: window.minerWorkerAlive === true,
+    blobWorkerAlive: window.blobWorkerAlive === true,
+    okWorkerAlive: window.okWorkerAlive === true,
     globalsCleared: 'fakeMiner' in window && window.fakeMiner === null
         && window.fakeMineralt === null && window.fakeWmp === null
         && window.FakeWebMiner.activeMiner === null && window.miner === null && window.$.miner === null,
@@ -113,6 +119,39 @@ export async function startServer() {
   const miner = { _siteKey: 'k', isRunning() { return true; }, _emit() {},
     stop() { miner._emit('close'); window.lexicalStopped = true; } };
 </script>`,
+        // Miners the scan cannot reach (a closure here, an ES module in
+        // cpu-web-miner): caught by the protocol on their socket (/hooks) and
+        // by the script of their workers (/workers). The chat socket and the
+        // plain worker must be left alone. Two pages, because a miner socket
+        // also terminates every worker of its page.
+        '/hooks': () => `<!doctype html><title>hooks</title>
+<script>
+  (() => {
+    const pool = new WebSocket('ws://site.test:${port}/pool');
+    pool.onopen = () => pool.send(JSON.stringify({ id: 1, jsonrpc: '2.0', method: 'login',
+      params: { login: 'wallet', pass: 'x', agent: 'webminer/1.0' } }));
+    pool.onclose = () => { window.poolClosed = true; };
+    const chat = new WebSocket('ws://site.test:${port}/chat');
+    chat.onopen = () => { chat.send(JSON.stringify({ method: 'login', params: { login: 'alice', pass: 'pw' } }));
+      window.chatOpen = true; };
+    chat.onclose = () => { window.chatOpen = false; };
+  })();
+</script>`,
+        '/workers': () => `<!doctype html><title>workers</title>
+<script>
+  (() => {
+    const glue = 'var Module = {}; Module["_cwm_yespower"] = function () {}; postMessage("alive");';
+    const minerWorker = new Worker('data:text/javascript;base64,' + btoa(glue));
+    minerWorker.onmessage = () => { window.minerWorkerAlive = true; };
+    const blobUrl = URL.createObjectURL(new Blob(['self.cryptonight_hash = 1; setTimeout(() => postMessage("alive"), 300);'],
+      { type: 'text/javascript' }));
+    const blobWorker = new Worker(blobUrl);
+    URL.revokeObjectURL(blobUrl);
+    blobWorker.onmessage = () => { window.blobWorkerAlive = true; };
+    const okWorker = new Worker('data:text/javascript,' + encodeURIComponent('postMessage("alive")'));
+    okWorker.onmessage = () => { window.okWorkerAlive = true; };
+  })();
+</script>`,
         // A websocket-only filter (WS_ONLY_FILTER) must block the socket but
         // not ordinary requests to the same host.
         '/ws': () => `<!doctype html><title>ws</title>
@@ -139,9 +178,33 @@ export async function startServer() {
         res.writeHead(200, { 'content-type': page ? 'text/html' : 'text/javascript' });
         res.end(page ? page() : '');
     });
+    // Sockets to /pool and /chat are accepted, and every text message they
+    // get is recorded as "wsmsg <path> <text>"; the others are dropped.
     server.on('upgrade', (req, socket) => {
         hits.push(`ws://${req.headers.host}${req.url}`);
-        socket.destroy();
+        if (req.url !== '/pool' && req.url !== '/chat') {
+            socket.destroy();
+            return;
+        }
+        const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+        socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+        let buf = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+            buf = Buffer.concat([buf, chunk]);
+            // Client frames are masked; the test pages send short ones (< 64 KiB).
+            while (buf.length >= 6) {
+                const op = buf[0] & 0x0f;
+                let len = buf[1] & 0x7f, at = 2;
+                if (len === 126) { len = buf.readUInt16BE(2); at = 4; }
+                if (buf.length < at + 4 + len) break;
+                const mask = buf.subarray(at, at + 4);
+                const data = Buffer.from(buf.subarray(at + 4, at + 4 + len)).map((b, i) => b ^ mask[i % 4]);
+                buf = buf.subarray(at + 4 + len);
+                if (op === 1) hits.push(`wsmsg ${req.url} ${data.toString()}`);
+                if (op === 8) { socket.end(); return; }
+            }
+        });
+        socket.on('error', () => {});
     });
     await new Promise((r) => server.listen(0, r)); // dual-stack
     port = server.address().port;
@@ -323,6 +386,25 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
     await step('inline miner killer stops a top-level const miner', async () => {
         const r = await visit(srv.url('site.test', '/lexical'));
         assert.ok(r.lexical, 'const miner not stopped: the MAIN-world script does not see the page\'s lexical globals');
+    });
+
+    await step('hooks: a pool login closes the socket before it is sent, miner workers are terminated', async () => {
+        const r = await visit(srv.url('site.test', '/hooks'));
+        assert.ok(hit('ws://site.test:' + srv.port + '/pool'), 'pool socket never opened');
+        assert.ok(!hit('wsmsg /pool'), 'the pool login reached the server');
+        assert.ok(r.poolClosed, 'pool socket not closed');
+        assert.ok(hit('wsmsg /chat {"method":"login"'), 'the chat login did not reach the server');
+        assert.ok(r.chatOpen, 'chat socket closed');
+        const socketOut = await openPopup();
+        assert.ok(socketOut.rows.includes('Miner socket (inline)'), `popup misses the socket: [${socketOut.rows.join(', ')}]`);
+        const w = await visit(srv.url('site.test', '/workers'));
+        assert.ok(!w.minerWorkerAlive, 'data: worker with miner code ran');
+        assert.ok(!w.blobWorkerAlive, 'blob: worker with miner code ran');
+        assert.ok(w.okWorkerAlive, 'plain data: worker did not run');
+        const out = await openPopup();
+        assert.ok(out.rows.includes('Miner worker (inline)'), `popup misses the worker: [${out.rows.join(', ')}]`);
+        assert.ok(!out.rows.includes('Miner socket (inline)'), `socket counted on the workers page: [${out.rows.join(', ')}]`);
+        await d.openExt('options.html');
     });
 
     await step('miner script inside a third-party iframe is blocked', async () => {

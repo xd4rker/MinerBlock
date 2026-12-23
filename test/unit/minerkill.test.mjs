@@ -16,9 +16,13 @@ function load(globals = {}, { readyState = 'complete' } = {}) {
     const context = vm.createContext({
         console: { log() {} },
         CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
-        document: { readyState, dispatchEvent(e) { events.push({ type: e.type, detail: e.detail }); } },
+        document: {
+            readyState,
+            dispatchEvent(e) { events.push({ type: e.type, detail: e.detail }); },
+            addEventListener(type, fn, opts) { listeners.push({ target: 'document', type, fn, opts }); },
+        },
         setTimeout(fn, ms) { timers.push({ fn, ms }); },
-        addEventListener(type, fn, opts) { listeners.push({ type, fn, opts }); },
+        addEventListener(type, fn, opts) { listeners.push({ target: 'window', type, fn, opts }); },
         ...globals,
     });
     vm.runInContext(SOURCE, context);
@@ -120,9 +124,17 @@ test('scans at 2 s, then 5, 10, 30 and 60 s after the one before', () => {
 test('also scans on load when injected before it', () => {
     const miner = coinhive();
     const { events, listeners } = load({ fakeMiner: miner }, { readyState: 'interactive' });
-    assert.equal(listeners.length, 1);
-    assert.equal(listeners[0].type, 'load');
-    assert.equal(listeners[0].opts.once, true);
+    assert.deepEqual(listeners.map((l) => [l.target, l.type, l.opts.once]), [['window', 'load', true]]);
+    listeners[0].fn();
+    assert.equal(miner.stopped, true);
+    assert.deepEqual(events.map((e) => e.detail), ['CoinHive (inline)']);
+});
+
+test('injected at document_start: scans on DOMContentLoaded and on load', () => {
+    const miner = coinhive();
+    const { events, listeners } = load({ fakeMiner: miner }, { readyState: 'loading' });
+    assert.deepEqual(listeners.map((l) => [l.target, l.type, l.opts.once]),
+        [['document', 'DOMContentLoaded', true], ['window', 'load', true]]);
     listeners[0].fn();
     assert.equal(miner.stopped, true);
     assert.deepEqual(events.map((e) => e.detail), ['CoinHive (inline)']);
@@ -397,4 +409,166 @@ test('webkitStorageInfo is never touched', () => {
     runTimers(timers);
     assert.equal(read, false);
     assert.deepEqual(events, []);
+});
+
+// --- Family-agnostic hooks ---
+
+// Fresh fakes of the page's WebSocket, Worker and URL for each test: the
+// hooks replace methods on them.
+function pageApis() {
+    class WebSocket {
+        constructor(url) { this.url = url; this.sent = []; this.closed = false; }
+        send(data) { this.sent.push(data); }
+        close() { this.closed = true; }
+    }
+    class Worker {
+        constructor(url) { this.url = url; this.terminated = false; }
+        terminate() { this.terminated = true; }
+    }
+    let n = 0;
+    const URL = {
+        createObjectURL() { return 'blob:http://site.test/' + (++n); },
+        revokeObjectURL() {},
+    };
+    return { WebSocket, Worker, URL, Blob, atob };
+}
+
+const LOGIN = JSON.stringify({ id: 1, jsonrpc: '2.0', method: 'login', params: { login: '4AdUndXHHZ6cfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv2684Rge', pass: 'x', agent: 'webminer/1.0' } });
+const SHARE = { job_id: '12', nonce: 'a1b2c3d4', result: 'f'.repeat(64) };
+
+// One message per protocol minerkill.js knows (see isMinerMessage).
+const MINER_MESSAGES = {
+    'stratum login': LOGIN,
+    'stratum submit': JSON.stringify({ id: 2, method: 'submit', params: { id: 'w', ...SHARE } }),
+    'bitcoin stratum': JSON.stringify({ id: 1, method: 'mining.subscribe', params: [] }),
+    'coinhive auth': JSON.stringify({ type: 'auth', params: { site_key: 'k', type: 'anonymous', user: null, goal: 0 } }),
+    'coinhive submit': JSON.stringify({ type: 'submit', params: SHARE }),
+    'webminerpool handshake': JSON.stringify({ identifier: 'handshake', pool: 'moneroocean.stream', login: 'w', password: 'x', userid: '', version: 7 }),
+    'webminerpool solved': JSON.stringify({ identifier: 'solved', ...SHARE }),
+    'nimiq register': JSON.stringify({ message: 'register', mode: 'nano', address: 'NQ07 0000', deviceId: 123, genesisHash: 'x' }),
+    'cpu-web-miner start': '42["start",{"client":"cpu-web-miner","algorithm":"yespower","stratum":{"server":"x","port":1}}]',
+    'duino job': 'JOB,someuser,LOW',
+};
+
+// Ordinary traffic that looks a little like it.
+const ORDINARY_MESSAGES = {
+    'app login without agent': JSON.stringify({ method: 'login', params: { login: 'alice', pass: 'hunter2' } }),
+    'submit of a form': JSON.stringify({ method: 'submit', params: { job_id: 1, nonce: 'abc', result: 'ok' } }),
+    'type auth with a token': JSON.stringify({ type: 'auth', params: { token: 't' } }),
+    'chat message': JSON.stringify({ message: 'register', user: 'bob' }),
+    'socket.io event': '42["start",{"client":"web"}]',
+    'socket.io ping': '2',
+    'job text': 'JOB done',
+    'broken json': '{"method":"login"',
+    'json array': '[1,2,3]',
+    'too long': JSON.stringify({ method: 'mining.submit', pad: 'x'.repeat(5000) }),
+    'binary': new Uint8Array([123, 125]),
+};
+
+test('a socket sending a pool login or share is closed before the message goes out, and reported once', () => {
+    for (const [name, msg] of Object.entries(MINER_MESSAGES)) {
+        const apis = pageApis();
+        const { events, context } = load(apis);
+        const ws = new context.WebSocket('wss://pool.test');
+        ws.send(msg);
+        assert.deepEqual(ws.sent, [], name);
+        assert.equal(ws.closed, true, name);
+        // A reconnect is closed again, but counts once.
+        const again = new context.WebSocket('wss://pool.test');
+        again.send(msg);
+        assert.equal(again.closed, true, name);
+        assert.deepEqual(events.map((e) => e.detail), ['Miner socket (inline)'], name);
+    }
+});
+
+test('ordinary socket messages are sent and the socket stays open', () => {
+    const { events, context } = load(pageApis());
+    const ws = new context.WebSocket('wss://chat.test');
+    for (const [name, msg] of Object.entries(ORDINARY_MESSAGES)) {
+        ws.send(msg);
+        assert.equal(ws.sent.at(-1), msg, name);
+    }
+    assert.equal(ws.closed, false);
+    assert.deepEqual(events, []);
+});
+
+test('a miner socket terminates the page\'s workers and stops known shapes at once', () => {
+    const miner = coinhive();
+    const { events, context } = load({ ...pageApis(), fakeMiner: miner });
+    const workers = [new context.Worker('/w1.js'), new context.Worker('/w2.js')];
+    assert.ok(workers.every((w) => w instanceof context.Worker && !w.terminated));
+    new context.WebSocket('wss://pool.test').send(LOGIN);
+    assert.ok(workers.every((w) => w.terminated));
+    assert.equal(miner.stopped, true);
+    assert.deepEqual(events.map((e) => e.detail).sort(), ['CoinHive (inline)', 'Miner socket (inline)']);
+});
+
+test('hooks keep working when the page replaces JSON.parse or the socket\'s close()', () => {
+    const apis = pageApis();
+    const { events, context } = load(apis);
+    vm.runInContext('JSON.parse = () => ({});', context);
+    let pageClose = false;
+    apis.WebSocket.prototype.close = function () { pageClose = true; };
+    const ws = new context.WebSocket('wss://pool.test');
+    ws.send(LOGIN);
+    assert.equal(ws.closed, true, 'the native close ran');
+    assert.equal(pageClose, false);
+    assert.deepEqual(events.map((e) => e.detail), ['Miner socket (inline)']);
+});
+
+test('hooks look like the functions they wrap', () => {
+    const apis = pageApis();
+    const { context } = load(apis);
+    assert.equal(context.WebSocket.prototype.send.name, 'send');
+    assert.equal(context.Worker.name, 'Worker');
+    assert.match(Function.prototype.toString.call(context.WebSocket.prototype.send), /native code/);
+});
+
+const CWM_GLUE = 'var Module={};Module["_cwm_yespower"]=function(){};onmessage=function(){}';
+
+test('a data: worker running miner code is terminated and reported; others are left alone', () => {
+    const { events, context } = load(pageApis());
+    const b64 = new context.Worker('data:text/javascript;base64,' + Buffer.from(CWM_GLUE).toString('base64'));
+    const plain = new context.Worker('data:text/javascript,' + encodeURIComponent(CWM_GLUE));
+    const ok = new context.Worker('data:text/javascript,' + encodeURIComponent('onmessage=(e)=>postMessage(e.data)'));
+    const url = new context.Worker('/worker.js');
+    assert.equal(b64.terminated, true);
+    assert.equal(plain.terminated, true);
+    assert.equal(ok.terminated, false);
+    assert.equal(url.terminated, false);
+    assert.deepEqual(events.map((e) => e.detail), ['Miner worker (inline)']);
+});
+
+test('a blob: worker running miner code is terminated, also when the URL is revoked at once', async () => {
+    const { events, context } = load(pageApis());
+    const minerUrl = context.URL.createObjectURL(new Blob(['self.Module={_nimiq_argon2_target(){}}'], { type: 'text/javascript' }));
+    const okUrl = context.URL.createObjectURL(new Blob(['onmessage=()=>{}']));
+    const miner = new context.Worker(minerUrl);
+    context.URL.revokeObjectURL(minerUrl);
+    const ok = new context.Worker(okUrl);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(miner.terminated, true);
+    assert.equal(ok.terminated, false);
+    assert.deepEqual(events.map((e) => e.detail), ['Miner worker (inline)']);
+});
+
+test('media blobs and revoked URLs are not remembered', async () => {
+    const { events, context } = load(pageApis());
+    const media = context.URL.createObjectURL(new Blob(['cryptonight_hash'], { type: 'image/png' }));
+    const revoked = context.URL.createObjectURL(new Blob(['cryptonight_hash']));
+    context.URL.revokeObjectURL(revoked);
+    const a = new context.Worker(media);
+    const b = new context.Worker(revoked);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(a.terminated, false);
+    assert.equal(b.terminated, false);
+    assert.deepEqual(events, []);
+});
+
+test('a page without WebSocket, Worker or URL still gets its scans', () => {
+    const miner = coinhive();
+    const { events, timers } = load({ fakeMiner: miner });
+    runTimers(timers);
+    assert.equal(miner.stopped, true);
+    assert.deepEqual(events.map((e) => e.detail), ['CoinHive (inline)']);
 });
