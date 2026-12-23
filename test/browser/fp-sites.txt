@@ -1,0 +1,46 @@
+# Sites heavy on WebSockets, Workers and WebAssembly, for
+#   node test/browser/fp-crawl.mjs --list test/browser/fp-sites.txt --wait 30
+# Each should get no inline kill. Only pages that do this without a login.
+
+# WebSocket: live prices, chat, games, messaging
+binance.com
+coinbase.com
+kraken.com
+tradingview.com
+web.whatsapp.com
+web.telegram.org
+lichess.org
+chess.com
+agar.io
+slither.io
+diep.io
+skribbl.io
+gather.town
+meet.jit.si
+stackoverflow.com
+# blockchain explorers and wallets: crypto words, no mining
+blockchain.com
+etherscan.io
+xmrchain.net
+localmonero.co
+mempool.space
+# WebAssembly and Workers: image and video tools, emulators, editors, maps
+squoosh.app
+photopea.com
+ffmpegwasm.netlify.app
+earth.google.com
+maps.google.com
+www.openstreetmap.org
+excalidraw.com
+tldraw.com
+vscode.dev
+stackblitz.com
+codesandbox.io
+webassembly.sh
+pyodide.org/en/stable/console.html
+play.rust-lang.org
+godbolt.org
+copy.sh/v86/
+www.figma.com
+www.canva.com
+app.diagrams.net
