@@ -103,8 +103,6 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 
 **Open item:** `allFrames: false` means miners in iframes are still only caught by the blocklist. Change it only if the census shows iframe miners are common. duco.js is one: it mines in a same-origin `webminer.html` iframe.
 
-Next: Phase 4.
-
 ## Phase 4: False-positive check and docs
 - New `test/browser/fp-crawl.mjs` (manual, not in CI):
   - load the top ~300 sites (Tranco list) in Chromium with the extension
@@ -112,6 +110,31 @@ Next: Phase 4.
   - expect zero
 - In particular, check that ordinary WebSocket traffic and ordinary wasm (video codecs, games, Figma-style apps) are left alone.
 - README "How does it work?": describe the families, the protocol check and the `document_start` hook.
+
+**Status:** done on branch `feat/agnostic-hooks` (commits `aabf2f8` and `6818abc`). All suites pass in Chromium, Firefox and Firefox ESR; lint has 11 warnings, as after Phase 3.
+- `test/browser/fp-crawl.mjs` uses a fresh tab per site, because a site's late redirect (vimeo.com → `/de`) interrupted the next site's load in a reused tab. Pop-ups are closed. A site's result is the labels the background recorded for its tab, which is what the popup shows, so a page can't hide a kill by replacing `console.log`. A local page with a fake CoinHive was the positive control (reported, exit code 1).
+- The default is the top 400 Tranco entries, because many of them are CDN and API hosts without a page.
+- **Run of 2026-12-23** (Tranco list `WNLP9`, 20 s per site): 261 sites loaded, including a retry of 114 that failed when the connection dropped. The rest are hosts without a page, dead names or bot walls. A loaded page still counts if it turned out to be a bot wall.
+  - **One false positive: amplitude.com.** `window.engagement` is Amplitude's queue stub, a Proxy that returns a function for every name. It matched the Webminerpool-fork shape (five functions); the scan called `stopMining()` on it and set `window.engagement` to null. `check()` now skips any object that answers a random member name (`aabf2f8`, with a unit test and a queue stub among the e2e look-alikes). On the retry amplitude.com had nothing.
+  - No other inline kill, and no request blocked by the filters.
+- `test/browser/fp-sites.txt`: 39 sites heavy on WebSockets, Workers and wasm (exchanges with live prices, WhatsApp/Telegram web, lichess, chess.com, .io games, Jitsi, block explorers, squoosh, photopea, ffmpeg.wasm, vscode.dev, StackBlitz, Pyodide, Figma, Canva, …), 30 s each: 37 loaded, zero kills. earth.google.com timed out; v86 moved to `copy.sh/v86/` (list fixed after the run).
+- README "How does it work?" describes the blocklist, the shape detectors and rescans, and the socket and worker hooks.
+
+### Coverage against the census
+| Family | Covered by |
+|---|---|
+| Coinhive (official) and clones, CryptoNoter | CoinHive detector, protocol (`auth`, shares), blocklist |
+| CryptoLoot | CoinHive detector (all 7 decoded builds), lexical `miner`, blocklist |
+| Webminerpool and its forks (perfekt, tkefrep), webturtle | Webminerpool and fork detectors, protocol (`handshake`, `solved`), blocklist |
+| Mineralt | Mineralt detector, blocklist |
+| Nimiq | Nimiq detector, protocol (`register`) |
+| opd-ai WebMiner | WebMiner detector, protocol (stratum login with `agent`) |
+| cpu-web-miner | protocol (socket.io `start`), `data:` worker signature (`_cwm_*`) |
+| Unidentified obfuscated wasm miner (34 hosts) | blocklist only (host entries and `*n.2.1.js*` wildcards). Names are encrypted, so no shape; whether its socket messages match a known protocol is unknown |
+| duco.js / Duino | not covered inline: it mines in a same-origin iframe and opens its socket in a Worker, both out of reach with `allFrames: false`. The `JOB,` check only helps a Duino miner that sends from the page. Needs filters for `magi.duinocoin.com` and `*/webminer.html?username=*` (not yet in `filters.txt`) |
+| JSEcoin, webmine.cz, single-host miners, mine4.com (#41) | blocklist only (mine4.com not even that) |
+
+Still open: the HTTP Archive query (Phase 0 step 2), the Duino filters, and `allFrames`.
 
 ## Verification
 - Every phase: `npm test` (rules check, unit tests including the new `minerkill.test.mjs`), `npm run test:browser`, `npm run test:firefox` (stable and ESR), `npm run lint` (only the known warnings).
