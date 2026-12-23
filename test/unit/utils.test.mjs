@@ -34,7 +34,7 @@ test('every INLINE_LABELS string is what js/minerkill.js reports', () => {
     assert.deepEqual(calls, ['detector.label']);
     // ... and those labels are exactly INLINE_LABELS.
     const reported = new Set([...minerkill.matchAll(/^\s*label: '([^']+)',$/gm)].map((m) => m[1]));
-    assert.equal(utils.INLINE_LABELS.length, 4);
+    assert.equal(utils.INLINE_LABELS.length, 5);
     assert.deepEqual([...reported].sort(), [...utils.INLINE_LABELS].sort());
 });
 

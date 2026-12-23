@@ -87,6 +87,22 @@ function cryptoLootClass(context, state) {
     return { Anonymous: (key, params) => new Miner(key, params) };
 }
 
+// Nimiq core-js: a Miner subclass as BasePoolMiner defines it. working and
+// hashrate are prototype getters; pool miners have disconnect().
+function nimiqMiner({ pool = true, getters = ['throttleWait', 'numBlocksMined'] } = {}) {
+    const state = { stopped: false, disconnected: false };
+    class Miner {
+        constructor() { this._hashrateWorker = 1; this._hashrate = 7; this._numBlocksMined = 0; }
+        startWork() { this._hashrateWorker = 1; }
+        stopWork() { this._hashrateWorker = null; state.stopped = true; }
+        get working() { return !!this._hashrateWorker; }
+        get hashrate() { return this._hashrate; }
+    }
+    for (const g of getters) Object.defineProperty(Miner.prototype, g, { get() { return 0; } });
+    if (pool) Miner.prototype.disconnect = function () { state.disconnected = true; };
+    return { miner: new Miner(), state };
+}
+
 test('scans at 2 s, then 5, 10, 30 and 60 s after the one before', () => {
     const miner = coinhive();
     const { events, timers, listeners } = load({ fakeMiner: miner });
@@ -293,6 +309,27 @@ test('a `miner` that is no miner, or not yet initialised, is left alone', () => 
     assert.equal(second.timers.length, 1, 'the scan did not throw: the next one is scheduled');
 });
 
+test('Nimiq: $.miner is stopped, disconnected from its pool, nulled and reported', () => {
+    const { miner, state } = nimiqMiner();
+    const $ = { consensus: {}, blockchain: {}, miner };
+    const { events, timers } = load({ $ });
+    runTimers(timers);
+    assert.equal(state.stopped, true);
+    assert.equal(state.disconnected, true);
+    assert.equal($.miner, null);
+    assert.deepEqual(events.map((e) => e.detail), ['Nimiq (inline)']);
+});
+
+test('Nimiq: a solo Miner (no disconnect), and either of the two extra getters, counts', () => {
+    for (const getters of [['throttleWait'], ['numBlocksMined']]) {
+        const { miner, state } = nimiqMiner({ pool: false, getters });
+        const { events, timers } = load({ miner });
+        runTimers(timers);
+        assert.equal(state.stopped, true, getters[0]);
+        assert.deepEqual(events.map((e) => e.detail), ['Nimiq (inline)'], getters[0]);
+    }
+});
+
 test('the global object is only checked for the Webminerpool families', () => {
     // Mineralt and CoinHive shapes made of globals would call the window's
     // own stop(): never checked on the global object.
@@ -320,6 +357,8 @@ test('look-alikes are left alone', () => {
         notWmpFork: { stopped: false, removeWorker() {}, deleteAllWorkers() { this.stopped = true; }, informWorker() {}, on_servermsg() {}, stopMining() { this.stopped = true; } },
         // WebMiner's methods, but `mining` is no boolean.
         notWebMiner: { stopped: false, mining: 1, stats: {}, isMining() {}, getStats() {}, pauseMining() {}, resumeMining() {}, stop() { this.stopped = true; } },
+        // Nimiq's startWork/stopWork/working/hashrate, but neither throttleWait nor numBlocksMined.
+        notNimiq: { stopped: false, working: true, hashrate: 1, startWork() {}, stopWork() { this.stopped = true; } },
         // A namespace holding a look-alike, one level down.
         ns: { stopped: false, inner: { isRunning() {}, stop() { lookalikes.ns.stopped = true; } } },
     };

@@ -72,6 +72,26 @@ const DETECTORS = [
 		},
 	},
 	{
+		// Nimiq core-js Miner and its pool miners (NanoPoolMiner,
+		// SmartPoolMiner), mostly held as $.miner. working, hashrate,
+		// throttleWait and numBlocksMined are prototype getters. A pool miner
+		// also reconnects to its pool on its own: disconnect() closes the
+		// socket and cancels that.
+		name: 'Nimiq',
+		label: 'Nimiq (inline)',
+		match: (obj) => typeof obj.startWork === 'function'
+			&& typeof obj.stopWork === 'function'
+			&& typeof obj.working === 'boolean'
+			&& typeof obj.hashrate === 'number'
+			&& (typeof obj.throttleWait === 'number' || typeof obj.numBlocksMined === 'number'),
+		stop: (obj) => {
+			obj.stopWork();
+			if(typeof obj.disconnect === 'function') {
+				obj.disconnect();
+			}
+		},
+	},
+	{
 		// opd-ai/webminer: window.webminer, and always WebMiner.activeMiner.
 		name: 'WebMiner',
 		label: 'WebMiner (inline)',

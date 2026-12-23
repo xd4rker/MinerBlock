@@ -43,11 +43,12 @@ export const MINER_STATE = `({
     wmpFork: window.wmpForkStopped === true,
     webMiner: window.webMinerStopped === true,
     cryptoLoot: window.crltStopped === true,
+    nimiq: window.nimiqStopped === true && window.nimiqDisconnected === true,
     lexical: window.lexicalStopped === true,
     lookalike: window.lookalikeStopped === true,
     globalsCleared: 'fakeMiner' in window && window.fakeMiner === null
         && window.fakeMineralt === null && window.fakeWmp === null
-        && window.FakeWebMiner.activeMiner === null && window.miner === null,
+        && window.FakeWebMiner.activeMiner === null && window.miner === null && window.$.miner === null,
 })`;
 
 // Hostnames the pages use; drivers must resolve all of them to 127.0.0.1.
@@ -83,6 +84,11 @@ export async function startServer() {
   // the miner killer must stop it before it clears the global.
   var miner = { _siteKey: 'k', isRunning() { return true; }, _emit() {},
     stop() { miner._emit('close'); window.crltStopped = true; } };
+  // Nimiq NanoPoolMiner as nimiq/web-miner holds it: $.miner, getters on the prototype.
+  window.$ = { miner: new (class {
+    startWork() {} stopWork() { window.nimiqStopped = true; } disconnect() { window.nimiqDisconnected = true; }
+    get working() { return true; } get hashrate() { return 5; } get throttleWait() { return 100; }
+  })() };
 </script>
 <script>
   // A Webminerpool fork as easyhash.de's tkefrep.js defines it: top-level
@@ -296,7 +302,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(r.stopped, 'inline miner not stopped');
     });
 
-    await step('inline miner killer stops CoinHive, Mineralt, Webminerpool and WebMiner, not look-alikes', async () => {
+    await step('inline miner killer stops CoinHive, Mineralt, Webminerpool, WebMiner and Nimiq, not look-alikes', async () => {
         const r = await visit();
         assert.ok(r.stopped, 'CoinHive-style miner not stopped');
         assert.ok(r.mineralt, 'Mineralt-style miner not stopped');
@@ -304,10 +310,11 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(r.wmpFork, 'Webminerpool fork made of globals not stopped');
         assert.ok(r.webMiner, 'WebMiner on a static field not stopped');
         assert.ok(r.cryptoLoot, 'CryptoLoot-style var miner not stopped (or its stop() threw)');
+        assert.ok(r.nimiq, 'Nimiq $.miner not stopped and disconnected');
         assert.ok(r.globalsCleared, 'miner globals not set to null');
         assert.ok(!r.lookalike, 'look-alike object without a site key was stopped');
         const out = await openPopup();
-        for (const e of ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)', 'WebMiner (inline)']) {
+        for (const e of ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)', 'WebMiner (inline)', 'Nimiq (inline)']) {
             assert.ok(out.rows.includes(e), `popup misses "${e}": [${out.rows.join(', ')}]`);
         }
         await d.openExt('options.html');
@@ -362,7 +369,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         const scripts = ['/lib/coinhive.min.js', 'coinhive.com:', 'cdn.userblocked.test:', '/ok.js'];
         const blocked = scripts.filter((part) => !hits.some((u) => u.includes(part)));
         assert.ok(blocked.length >= 2 && !blocked.includes('/ok.js'), 'blocked: ' + blocked.join(', '));
-        assert.deepEqual([...s.labels].sort(), ['CoinHive (inline)', 'Mineralt (inline)', 'WebMiner (inline)', 'Webminerpool (inline)']);
+        assert.deepEqual([...s.labels].sort(), ['CoinHive (inline)', 'Mineralt (inline)', 'Nimiq (inline)', 'WebMiner (inline)', 'Webminerpool (inline)']);
         assert.equal(s.badge, String(blocked.length + s.labels.length));
     }, { mv: 3, needs: 'actionCount' });
 
