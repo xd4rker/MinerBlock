@@ -78,6 +78,9 @@ export async function startServer() {
   window.fakeWmp = { addWorker() {}, startMining() {}, totalhashes: 0, stopMining() { window.wmpStopped = true; } };
   // Has isRunning/stop like CoinHive, but no site key: must be left alone.
   window.lookalike = { isRunning() { return false; }, stop() { window.lookalikeStopped = true; } };
+  // A queue stub that answers every name with a function (Amplitude's
+  // window.engagement): must be left alone, nothing called on it.
+  window.queueStub = new Proxy({}, { get: () => function () { window.lookalikeStopped = true; } });
   // opd-ai WebMiner, held only by its class's static field (one level down).
   window.FakeWebMiner = class {
     static activeMiner = null;
@@ -375,7 +378,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(r.cryptoLoot, 'CryptoLoot-style var miner not stopped (or its stop() threw)');
         assert.ok(r.nimiq, 'Nimiq $.miner not stopped and disconnected');
         assert.ok(r.globalsCleared, 'miner globals not set to null');
-        assert.ok(!r.lookalike, 'look-alike object without a site key was stopped');
+        assert.ok(!r.lookalike, 'look-alike object without a site key, or the queue stub, was stopped');
         const out = await openPopup();
         for (const e of ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)', 'WebMiner (inline)', 'Nimiq (inline)']) {
             assert.ok(out.rows.includes(e), `popup misses "${e}": [${out.rows.join(', ')}]`);

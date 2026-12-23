@@ -384,6 +384,20 @@ test('look-alikes are left alone', () => {
     assert.ok(lookalikes.ns.inner, 'look-alike on a namespace was nulled');
 });
 
+test('a catch-all Proxy (Amplitude\'s window.engagement queue stub) is left alone', () => {
+    // Every name is a function that queues the call, as amplitude.com has it.
+    const queued = [];
+    const stub = () => new Proxy({ _q: queued }, {
+        get: (target, key) => key in target ? target[key] : function () { queued.push(key); },
+    });
+    const { events, timers, context } = load({ engagement: stub(), ns: { amp: stub() } });
+    runTimers(timers);
+    assert.deepEqual(queued, [], 'nothing was called on the stub');
+    assert.notEqual(context.engagement, null);
+    assert.notEqual(context.ns.amp, null);
+    assert.deepEqual(events, []);
+});
+
 test('a throwing global does not stop the scan', () => {
     const miner = coinhive();
     const bad = {};

@@ -132,9 +132,18 @@ function isObject(value) {
 	return value !== null && (typeof value === 'object' || typeof value === 'function');
 }
 
+// A name no real object has. An object that answers it is a catch-all: a
+// Proxy that returns a function for every name, such as the queue stub
+// Amplitude puts on window.engagement. It looks like any shape made of
+// functions (the Webminerpool fork's), so it is never checked.
+const CANARY = 'mbNoSuchMember' + Math.random().toString(36).slice(2);
+
 // Stops obj if a detector matches it, then clears the reference to it.
 // Returns true if one matched.
 function check(obj, clear, onGlobal) {
+	if(obj[CANARY] !== undefined) {
+		return false;
+	}
 	for(const detector of DETECTORS) {
 		if((onGlobal && !detector.onGlobal) || !detector.match(obj)) {
 			continue;
