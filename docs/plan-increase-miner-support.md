@@ -52,7 +52,7 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 
 ## Phase 2: Shape detectors for the families the census ranks highest
 - Candidates, checked against source:
-  - Nimiq: `startWork` and `stopWork` functions, `typeof working === 'boolean'`, `typeof hashrate === 'number'`, plus `throttleWait` or `numBlocksMined`. `working` and `hashrate` are prototype getters, so check with `typeof`, not `hasOwnProperty` or `Object.keys`. Found one level deep (`$.miner`), two on nimiq/web-miner (`app.$.miner`). Stop with `stopWork()`. Low priority: the library is archived and Nimiq is said to have left proof-of-work in 2024 (not verified).
+  - Nimiq: `startWork` and `stopWork` functions, `typeof working === 'boolean'`, `typeof hashrate === 'number'`, plus `throttleWait` or `numBlocksMined`. `working` and `hashrate` are prototype getters, so check with `typeof`, not `hasOwnProperty` or `Object.keys`. Found one level deep (`$.miner`), two on nimiq/web-miner (`app.$.miner`). Stop with `stopWork()`. Low priority: the library is archived, and its README says Nimiq PoS has launched.
   - opd-ai `WebMiner`: `isMining`, `getStats`, `stop`, `pauseMining` functions, boolean `mining`, object `stats`. Check `window.webminer` and `WebMiner.activeMiner`.
   - webturtle: no `window` instance, but the miner it loads is a renamed Webminerpool. Detect its globals (`EverythingIsLife`, `stopM`, `totalh`) and stop with `stopM()`. Optionally probe the name `miner` for a `TurtleMiner` (`wallet` and `workerName` strings, `fixedDiff` number, `report`/`dump` functions); this only works if the MAIN-world content script shares the page's global lexical scope, so check that first.
   - duco.js: dropped as a shape detector, because the instance lives in a module. Handle it in Phase 3 and with filters.
@@ -71,7 +71,8 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 - One-level scan: own data properties of each global, no getters, no arrays, at most 1000 keys.
 - Rescans after 2, 5, 10, 30 and 60 s (cumulative 107 s), and on `load` if injected earlier. Each object is reported once; a rescan stops a restarted miner again.
 - CryptoLoot (commit `7ff2aef`): seven builds decoded as text (see the census). The CoinHive detector matches all of them. Its code calls the instance by the bare name `miner`, so `minerkill.js` now also looks up a top-level `let`/`const miner` by name. The MAIN-world script shares the page's global lexical scope in Chromium, Firefox and Firefox ESR, which answers the webturtle question above: `const miner` is reached that way too.
-- Left: Nimiq (low priority).
+- Nimiq (commit `7b31917`): `startWork`/`stopWork` and the prototype getters `working` (boolean), `hashrate` (number) and `throttleWait` or `numBlocksMined` (number), as read from core-js `Miner.js`/`BasePoolMiner.js`. Stopped with `stopWork()`, plus `disconnect()` for pool miners, because they reconnect to the pool by themselves otherwise. Found as `$.miner` (nimiq/web-miner and wp-nimiq both set `window.$`). Label `Nimiq (inline)`. The archived core-js README confirms the move to proof-of-stake.
+- Phase 2 is complete. Next: Phase 3.
 
 ## Phase 3: Family-agnostic check
 **`js/minerkill.js`** now runs at `document_start`, so hooks are in place before page scripts run:
