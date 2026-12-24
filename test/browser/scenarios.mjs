@@ -495,12 +495,24 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
 
     await step('popup lists what was blocked on the tab', async () => {
         await visit();
-        const out = await openPopup();
         // MV2 lists root domains of blocked requests; MV3 lists filter labels.
         const expected = MV === 3 ? ['coinhive.min.js', 'coinhive.com', 'CoinHive (inline)']
                                   : ['site.test', 'coinhive.com', 'CoinHive (inline)'];
+        // The browser and the background record a blocked request or a kill
+        // a little after the page has loaded, so reopen the popup until all
+        // labels are there. Few tries: each one costs two getMatchedRules
+        // calls, which Chrome rate-limits.
+        let out;
+        const seen = [];
+        for (let i = 0; i < 4; i++) {
+            if (i) await sleep(1000);
+            out = await openPopup();
+            seen.push(out.rows.join(', '));
+            if (expected.every((e) => out.rows.includes(e))) break;
+        }
+        if (seen.length > 1) console.log(`  note: popup needed ${seen.length} tries; earlier rows: ${seen.slice(0, -1).map((s) => `[${s}]`).join(' ')}`);
         for (const e of expected) {
-            assert.ok(out.rows.includes(e), `missing "${e}" in [${out.rows.join(', ')}] (count ${out.num}) ${out.errors.join('; ')}`);
+            assert.ok(out.rows.includes(e), `missing "${e}" in [${out.rows.join(', ')}] (count ${out.num}) ${out.errors.join('; ')}; tries: ${seen.map((s) => `[${s}]`).join(' ')}`);
         }
         assert.equal(Number(out.num), out.rows.length);
         assert.deepEqual(out.buttons, ['pauseButton', 'addWlist']);
