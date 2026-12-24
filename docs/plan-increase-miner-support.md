@@ -29,7 +29,7 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
      - #57 cryptotabbrowser.com has only marketing and tracking scripts: it advertises a mining browser and has no miner in the page.
 4. Output: `docs/miner-census.md`, a table of family, share, signature and whether we cover it. `docs/` is already in the webExt ignore list, so it stays out of the package. This table decides which detectors Phase 2 adds.
 
-**Status:** steps 1, 3 and 4 done for the free sources (`docs/miner-census.md`). Step 2, the HTTP Archive query, still waits on gcloud (not installed as of 2026-12-21) and the GCP project ID.
+**Status:** done (`docs/miner-census.md`). Step 2 ran on 2026-12-24 in the BigQuery sandbox: no miner in the 10k-page sample; across the full crawl only cpu-web-miner (5 sites, socket not in `filters.txt`) and dead Coinhive copies. The Webminerpool count is noisy and needs a rerun in January.
 
 ## Phase 1: Refactor the detection layer (no change in behaviour)
 **`js/minerkill.js`**
@@ -136,7 +136,7 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 
 The plan's `wss://magi.duinocoin.com:14808` was out of date: the live worker (`worker-k9p2.js`, checked 2026-12-23) talks to `wss://server.duinocoin.com/ws` and falls back to HTTP `legacy_job`. Duino filters added on `feat/agnostic-hooks`.
 
-Still open: the HTTP Archive query (Phase 0 step 2) and `allFrames`.
+Still open: a filter for `websocket-stratum-server.com`, the Webminerpool rerun of the HTTP Archive query, and `allFrames`.
 
 ## Verification
 - Every phase: `npm test` (rules check, unit tests including the new `minerkill.test.mjs`), `npm run test:browser`, `npm run test:firefox` (stable and ESR), `npm run lint` (only the known warnings).

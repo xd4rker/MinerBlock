@@ -1,6 +1,6 @@
 # Miner census
 
-Phase 0 of `docs/plan-increase-miner-support.md`. **Status: partial.** This covers the free sources only: `assets/filters.txt` and issues #41, #43, #44 and #57. The HTTP Archive query, which is the only source that can say what share of today's web runs which miner, is still waiting on gcloud and a GCP project.
+Phase 0 of `docs/plan-increase-miner-support.md`. This covers `assets/filters.txt`, issues #41, #43, #44 and #57, and, since 2026-12-24, the HTTP Archive crawl of 2026-12-01 (see "HTTP Archive" below).
 
 ## What this measures, and what it can't
 
@@ -66,6 +66,88 @@ The census couldn't tell CryptoLoot's runtime shape because its builds keep ever
 - **Gap worth closing:** Webminerpool forks that rename the API (`EverythingIsLife` / `stopM` / `totalh`). They are the one family still served in 2026 (`easyhash.de`), and they also cover webturtle. This matches the plan's Phase 2 webturtle item.
 - **CryptoLoot:** covered by the CoinHive detector (decoded above). The one gap was an instance held as a top-level `let`/`const miner`, now looked up by name.
 - The free sources can't rank the modern families. That ranking needs the HTTP Archive query; until then, Phase 2 should do the Webminerpool-fork detector and opd-ai (reachable, documented), and leave Nimiq at low priority.
+
+## HTTP Archive, crawl of 2026-12-01 (run 2026-12-24)
+
+Phase 0 step 2. Run in the BigQuery sandbox (no billing); together the two queries billed 0.91 TiB of the free 1 TiB per month. The queries are below.
+
+**A. Miner signatures in script and HTML bodies, `httparchive.sample_data.requests_10k`** (the sample: about 10k pages, both clients, 137 GB): **no miner found.**
+- 21 sites matched `jsecoin.com`, but every matching file is a fraud-detection or ad-verification script: Bank of America, Santander, Sabadell, Davivienda, `we-stats.com`, Confiant, Vicinity. Probably a list of miner domains they look for.
+- 3 sites matched `mineralt`: a Google Tag Manager container and a bilibili script, probably the same kind of reference.
+- Neither was confirmed: reading the bodies again would have cost the quota query B needed.
+
+**B. Known miner URLs, `httparchive.crawl.requests`, every page of the crawl, both clients** (860 GB):
+
+| Family | Sites (mobile / desktop) | Blocked by `filters.txt` | Notes |
+|---|---:|---|---|
+| Webminerpool | 347 / 283, **mostly noise** | the `?perfekt=wss://` forks: yes | `wmp\.js` also matched `shadowbox-wmp.js` (Shadowbox's Windows Media Player plugin) and Next.js chunks ending in `wmp.js`. Real ones among the examples: `daslebenistkeinponyhof.netlify.com/mmo.js?perfekt=wss://?algo=cn-heavy/xhv?jason=gulf.moneroocean.stream:10008`. The true count needs a rerun without `wmp\.js` (January, when the quota resets). |
+| cpu-web-miner | 2 / 3 | **no** | `wss://websocket-stratum-server.com/socket.io/?EIO=4&transport=websocket`: the one modern family seen live. The socket hook catches its `start` message; a filter would block the socket too. |
+| Coinhive | 4 / 2 | yes | `coinhive.com/lib/…` (the service is gone since 2019) and a self-hosted `lebanesenationallottery.com/js/coinhive.min.js`. |
+| Everything else in the query | 0 | – | CryptoLoot, easyhash.de, Duino, Nimiq, JSEcoin, generic CryptoNight file names, `?proxy=ws` |
+
+**What this says:**
+- On the 2026 web, browser mining is rare: a handful of sites per family in a crawl of millions of pages.
+- The only family growing since the census is cpu-web-miner.
+- Caveat: B only finds miners loaded from a URL we recognize, and A covers 10k pages. Signatures in the bodies of the full crawl (C in the plan's cost table: about 5.2 TB, about $30, for the mobile home pages of the top 1M sites) would need billing.
+
+<details><summary>Query A</summary>
+
+```sql
+-- Miner signatures in script and HTML bodies (docs/plan-increase-miner-support.md, Phase 0).
+WITH sig AS (
+  SELECT * FROM UNNEST([
+    STRUCT('Coinhive' AS family, r'CoinHive\.(Anonymous|User|Token)\(|coinhive\.min\.js|authedmine\.com' AS re),
+    ('CryptoLoot', r'(CRLT|CryptoLoot)\.Anonymous\(|crypto-loot\.com|cryptoloot\.pro'),
+    ('Webminerpool (incl. forks)', r'\bon_workermsg\b|EverythingIsLife|EverythingIsBinary|PerfektStart|webminerpool'),
+    ('webturtle / easyhash.de', r'TurtleMiner|easyhash\.de'),
+    ('Mineralt', r'mineralt'),
+    ('Nimiq', r'_nimiq_argon2_target|Nimiq\.(NanoPoolMiner|SmartPoolMiner)|nimiq\.watch|mine\.nimiq'),
+    ('duco.js / Duino', r'new Duco\(|webminer\.html\?username=|duinocoin\.com'),
+    ('opd-ai WebMiner', r'WebMiner\.activeMiner|webminer_consent'),
+    ('cpu-web-miner', r'_cwm_(yespower|ghostrider|minotaurx|yescrypt)|websocket-stratum-server\.com|cpu-web-miner'),
+    ('CryptoNight wasm (generic)', r'cryptonight_hash|cn_slow_hash|cryptonight\.wasm'),
+    ('JSEcoin', r'jsecoin\.com'),
+    ('deepMiner', r'deepMiner'),
+    ('Stratum URL', r'stratum\+(tcp|ssl)://')
+  ])
+)
+SELECT family, client, COUNT(DISTINCT root_page) AS sites, COUNT(DISTINCT url) AS urls,
+       ARRAY_AGG(DISTINCT url LIMIT 5) AS example_urls
+FROM `httparchive.sample_data.requests_10k` AS r
+CROSS JOIN sig
+WHERE r.date = '2026-12-01' AND r.type IN ('script', 'html')
+  AND REGEXP_CONTAINS(r.response_body, sig.re)
+GROUP BY family, client
+ORDER BY sites DESC
+```
+</details>
+
+<details><summary>Query B</summary>
+
+```sql
+-- Requests whose URL is a known miner script, pool or web miner, across every page of a crawl.
+SELECT family, client, COUNT(DISTINCT root_page) AS sites, ARRAY_AGG(DISTINCT url LIMIT 5) AS example_urls
+FROM (
+  SELECT client, root_page, url,
+    CASE
+      WHEN REGEXP_CONTAINS(url, r'coinhive\.min\.js|coin-?hive\.com|authedmine\.com') THEN 'Coinhive'
+      WHEN REGEXP_CONTAINS(url, r'crypto-loot\.com|cryptoloot\.pro|/lib/crlt\.js|webmine\.pro') THEN 'CryptoLoot'
+      WHEN REGEXP_CONTAINS(url, r'easyhash\.de|tkefrep\.js|[?&]perfekt=wss?://|webmr\d?\.js|wmp\.js') THEN 'Webminerpool (incl. forks)'
+      WHEN REGEXP_CONTAINS(url, r'webminer\.html\?username=|duinocoin\.com/js/webminer') THEN 'duco.js / Duino'
+      WHEN REGEXP_CONTAINS(url, r'websocket-stratum-server\.com|cpu-web-miner') THEN 'cpu-web-miner'
+      WHEN REGEXP_CONTAINS(url, r'nimiq\.com/miner|nimiq\.watch|nimiq-miner') THEN 'Nimiq'
+      WHEN REGEXP_CONTAINS(url, r'jsecoin\.com') THEN 'JSEcoin'
+      WHEN REGEXP_CONTAINS(url, r'cryptonight\.wasm|deepMiner|wasmminer|monero-miner\.js|cn-asmjs') THEN 'CryptoNight (generic file names)'
+      WHEN REGEXP_CONTAINS(url, r'[?&]proxy=wss?://') THEN 'Miner proxy (?proxy=ws)'
+    END AS family
+  FROM `httparchive.crawl.requests`
+  WHERE date = '2026-12-01'
+)
+WHERE family IS NOT NULL
+GROUP BY family, client
+ORDER BY sites DESC
+```
+</details>
 
 ## Reproducing
 
