@@ -698,6 +698,7 @@ wss://*.mmc.center/*
 wss://*.flnqmin.org/*
 wss://*.arizona-miner.tk/*
 wss://*.laferia.cr/*
+wss://*.websocket-stratum-server.com/*
 wss://*.uoldid.ru/*
 wss://*.imhvlhaelvvbrq.ru/*
 wss://*.herphemiste.com/*

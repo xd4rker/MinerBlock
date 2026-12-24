@@ -33,3 +33,15 @@ test('bundled ruleset blocks the Duino-Coin web miner, not its wallet or API', a
     assert.ok(!blocked('https://server.duinocoin.com/', 'sub_frame'));
     assert.ok(!blocked('https://wallet.duinocoin.com/', 'sub_frame'));
 });
+
+test('bundled ruleset blocks the cpu-web-miner socket.io pool', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { createRequire } = await import('node:module');
+    const dnr = createRequire(import.meta.url)('../../js/dnr.js');
+    const rules = JSON.parse(readFileSync(new URL('../../rules/filters.json', import.meta.url), 'utf8'));
+    const matchers = rules.map((r) => dnr.compileCondition(r.condition));
+    const blocked = (url, type) => matchers.some((m) => m(url, type));
+    // Seen on live sites in the HTTP Archive crawl of 2026-12-01.
+    assert.ok(blocked('wss://websocket-stratum-server.com/socket.io/?EIO=4&transport=websocket', 'websocket'));
+    assert.ok(blocked('wss://eu.websocket-stratum-server.com/socket.io/?EIO=4&transport=websocket', 'websocket'));
+});
