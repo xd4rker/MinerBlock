@@ -330,12 +330,6 @@ function isMinerMessage(data) {
 	return false;
 }
 
-// Workers the page started, terminated when one of its sockets turns out to
-// be a miner's: the socket is closed, but workers keep hashing the last job.
-// A Set, as terminated workers cannot be told apart.
-const workers = new Set();
-const MAX_WORKERS = 256;
-
 // Hashing code in a worker's script: Emscripten exports of the families in
 // docs/miner-census.md, as named in their JavaScript glue.
 const MINER_CODE = /cryptonight_hash|cn_slow_hash|\bhash_cn\b|_cwm_[a-z]|_nimiq_argon2_target/;
@@ -346,24 +340,17 @@ const blobs = new Map();
 const MAX_BLOBS = 100;
 const MAX_SCRIPT = 16 * 1024 * 1024;
 
-function stopWorkers() {
-	for(const worker of workers) {
-		try { apply(nativeTerminate, worker, []); } catch(mberr) {}
-	}
-	workers.clear();
-}
-
+// Closes a miner's socket. Only workers known to be miners are terminated
+// (by checkWorker): the page's other workers may be its own. A known family
+// is also stopped at once by its own stop(), which ends its workers.
 function onMinerSocket(ws) {
 	try { apply(nativeClose, ws, []); } catch(mberr) {}
-	stopWorkers();
 	reportHook('socket');
-	// A known family is stopped by its own stop() as well.
 	scan();
 }
 
 function killWorker(worker) {
 	try { apply(nativeTerminate, worker, []); } catch(mberr) {}
-	workers.delete(worker);
 	reportHook('worker');
 }
 
@@ -422,12 +409,7 @@ if(typeof NativeWorker === 'function') {
 	page.Worker = new Proxy(NativeWorker, {
 		construct(target, args, newTarget) {
 			const worker = construct(target, args, newTarget);
-			try {
-				if(workers.size < MAX_WORKERS) {
-					workers.add(worker);
-				}
-				checkWorker(worker, String(args[0]));
-			} catch(mberr) {}
+			try { checkWorker(worker, String(args[0])); } catch(mberr) {}
 			return worker;
 		},
 	});

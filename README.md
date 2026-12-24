@@ -14,7 +14,7 @@ The extension uses two approaches to block miners.
 
 - *Known miner objects.* The page's globals, and one level below them (`$.miner`, `WebMiner.activeMiner`), are checked for the shape of a known miner family: CoinHive and its clones such as CryptoLoot, Mineralt, Webminerpool and its renamed forks, Nimiq, and opd-ai WebMiner. A top-level `let`/`const miner` is checked too. Each shape needs several distinctive members, never a lone `stop()`. A match is stopped with the miner's own stop function. The check runs on `DOMContentLoaded`, on `load` and again after 2, 7, 17, 47 and 107 seconds, so miners that start late are caught too.
 - *Mining protocol and hashing code*, for miners kept where no global reaches (ES modules, closures):
-  - every message a page sends on a WebSocket is read, and a pool login or share (stratum, Coinhive, Webminerpool, Nimiq pool, cpu-web-miner, Duino-Coin) is not sent. The socket is closed and the page's workers are terminated.
+  - every message a page sends on a WebSocket is read, and a pool login or share (stratum, Coinhive, Webminerpool, Nimiq pool, cpu-web-miner, Duino-Coin) is not sent. The socket is closed; a worker is terminated only if its own script is miner code (next point).
   - a Worker started from a `data:` or `blob:` URL whose script contains miner hashing code is terminated.
 
 Each stopped miner is listed in the popup (for example "CoinHive (inline)", "Miner socket (inline)") and counted on the badge. The killer runs in the top frame only; miners in iframes are left to the blocklist.

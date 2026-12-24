@@ -506,13 +506,13 @@ test('ordinary socket messages are sent and the socket stays open', () => {
     assert.deepEqual(events, []);
 });
 
-test('a miner socket terminates the page\'s workers and stops known shapes at once', () => {
+test('a miner socket leaves the page\'s other workers alone and stops known shapes at once', () => {
     const miner = coinhive();
     const { events, context } = load({ ...pageApis(), fakeMiner: miner });
     const workers = [new context.Worker('/w1.js'), new context.Worker('/w2.js')];
     assert.ok(workers.every((w) => w instanceof context.Worker && !w.terminated));
     new context.WebSocket('wss://pool.test').send(LOGIN);
-    assert.ok(workers.every((w) => w.terminated));
+    assert.ok(workers.every((w) => !w.terminated));
     assert.equal(miner.stopped, true);
     assert.deepEqual(events.map((e) => e.detail).sort(), ['CoinHive (inline)', 'Miner socket (inline)']);
 });

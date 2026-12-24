@@ -52,6 +52,7 @@ export const MINER_STATE = `({
     minerWorkerAlive: window.minerWorkerAlive === true,
     blobWorkerAlive: window.blobWorkerAlive === true,
     okWorkerAlive: window.okWorkerAlive === true,
+    ownWorkerAlive: window.ownWorkerAlive === true,
     globalsCleared: 'fakeMiner' in window && window.fakeMiner === null
         && window.fakeMineralt === null && window.fakeWmp === null
         && window.FakeWebMiner.activeMiner === null && window.miner === null && window.$.miner === null,
@@ -125,8 +126,8 @@ export async function startServer() {
         // Miners the scan cannot reach (a closure here, an ES module in
         // cpu-web-miner): caught by the protocol on their socket (/hooks) and
         // by the script of their workers (/workers). The chat socket and the
-        // plain worker must be left alone. Two pages, because a miner socket
-        // also terminates every worker of its page.
+        // plain workers must be left alone, also on the page whose socket is
+        // a miner's.
         '/hooks': () => `<!doctype html><title>hooks</title>
 <script>
   (() => {
@@ -138,6 +139,10 @@ export async function startServer() {
     chat.onopen = () => { chat.send(JSON.stringify({ method: 'login', params: { login: 'alice', pass: 'pw' } }));
       window.chatOpen = true; };
     chat.onclose = () => { window.chatOpen = false; };
+    // Posts after the pool login was refused: a miner socket must not
+    // terminate the page's other workers.
+    const own = new Worker('data:text/javascript,' + encodeURIComponent('setTimeout(() => postMessage("alive"), 800)'));
+    own.onmessage = () => { window.ownWorkerAlive = true; };
   })();
 </script>`,
         '/workers': () => `<!doctype html><title>workers</title>
@@ -401,13 +406,14 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(r.lexical, 'const miner not stopped: the MAIN-world script does not see the page\'s lexical globals');
     });
 
-    await step('hooks: a pool login closes the socket before it is sent, miner workers are terminated', async () => {
+    await step('hooks: a pool login closes the socket before it is sent, only miner workers are terminated', async () => {
         const r = await visit(srv.url('site.test', '/hooks'));
         assert.ok(hit('ws://site.test:' + srv.port + '/pool'), 'pool socket never opened');
         assert.ok(!hit('wsmsg /pool'), 'the pool login reached the server');
         assert.ok(r.poolClosed, 'pool socket not closed');
         assert.ok(hit('wsmsg /chat {"method":"login"'), 'the chat login did not reach the server');
         assert.ok(r.chatOpen, 'chat socket closed');
+        assert.ok(r.ownWorkerAlive, 'the page\'s own worker was terminated with the miner socket');
         const socketOut = await openPopup();
         assert.ok(socketOut.rows.includes('Miner socket (inline)'), `popup misses the socket: [${socketOut.rows.join(', ')}]`);
         const w = await visit(srv.url('site.test', '/workers'));
