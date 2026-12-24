@@ -136,7 +136,7 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 
 The plan's `wss://magi.duinocoin.com:14808` was out of date: the live worker (`worker-k9p2.js`, checked 2026-12-23) talks to `wss://server.duinocoin.com/ws` and falls back to HTTP `legacy_job`. Duino filters added on `feat/agnostic-hooks`.
 
-Still open: a filter for `websocket-stratum-server.com`, the Webminerpool rerun of the HTTP Archive query, and `allFrames`.
+Done: a filter for `websocket-stratum-server.com` (`163d572`). Still open: the Webminerpool rerun of the HTTP Archive query, and `allFrames`.
 
 ## Verification
 - Every phase: `npm test` (rules check, unit tests including the new `minerkill.test.mjs`), `npm run test:browser`, `npm run test:firefox` (stable and ESR), `npm run lint` (only the known warnings).

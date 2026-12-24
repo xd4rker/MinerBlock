@@ -81,7 +81,7 @@ Phase 0 step 2. Run in the BigQuery sandbox (no billing); together the two queri
 | Family | Sites (mobile / desktop) | Blocked by `filters.txt` | Notes |
 |---|---:|---|---|
 | Webminerpool | 347 / 283, **mostly noise** | the `?perfekt=wss://` forks: yes | `wmp\.js` also matched `shadowbox-wmp.js` (Shadowbox's Windows Media Player plugin) and Next.js chunks ending in `wmp.js`. Real ones among the examples: `daslebenistkeinponyhof.netlify.com/mmo.js?perfekt=wss://?algo=cn-heavy/xhv?jason=gulf.moneroocean.stream:10008`. The true count needs a rerun without `wmp\.js` (January, when the quota resets). |
-| cpu-web-miner | 2 / 3 | **no** | `wss://websocket-stratum-server.com/socket.io/?EIO=4&transport=websocket`: the one modern family seen live. The socket hook catches its `start` message; a filter would block the socket too. |
+| cpu-web-miner | 2 / 3 | yes, since `163d572` | `wss://websocket-stratum-server.com/socket.io/?EIO=4&transport=websocket`: the one modern family seen live. The socket hook catches its `start` message, and `filters.txt` now blocks the socket. |
 | Coinhive | 4 / 2 | yes | `coinhive.com/lib/…` (the service is gone since 2019) and a self-hosted `lebanesenationallottery.com/js/coinhive.min.js`. |
 | Everything else in the query | 0 | – | CryptoLoot, easyhash.de, Duino, Nimiq, JSEcoin, generic CryptoNight file names, `?proxy=ws` |
 
