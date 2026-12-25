@@ -56,7 +56,7 @@ export const MINER_STATE = `({
     ownWorkerAlive: window.ownWorkerAlive === true,
     globalsCleared: 'fakeMiner' in window && window.fakeMiner === null
         && window.fakeMineralt === null && window.fakeWmp === null
-        && window.FakeWebMiner.activeMiner === null && window.miner === null && window.$.miner === null,
+        && window.miner === null && window.$.miner === null,
 })`;
 
 // Hostnames the pages use; drivers must resolve all of them to 127.0.0.1.
@@ -83,7 +83,7 @@ export async function startServer() {
   // A queue stub that answers every name with a function (Amplitude's
   // window.engagement): must be left alone, nothing called on it.
   window.queueStub = new Proxy({}, { get: () => function () { window.queueStubCalled = true; } });
-  // opd-ai WebMiner, held only by its class's static field (one level down).
+  // opd-ai WebMiner asks for consent itself: must be left alone.
   window.FakeWebMiner = class {
     static activeMiner = null;
     constructor() { this.mining = true; this.stats = {}; this.constructor.activeMiner = this; }
@@ -393,16 +393,16 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(!r.lookalike, 'look-alike object without a site key was stopped');
     });
 
-    await step('inline miner killer stops Webminerpool forks, WebMiner, CryptoLoot and Nimiq, not a queue stub', async () => {
+    await step('inline miner killer stops Webminerpool forks, CryptoLoot and Nimiq, not a queue stub or a consent-based miner', async () => {
         const r = await visit();
         assert.ok(r.wmpFork, 'Webminerpool fork made of globals not stopped');
-        assert.ok(r.webMiner, 'WebMiner on a static field not stopped');
+        assert.ok(!r.webMiner, 'consent-based WebMiner was stopped');
         assert.ok(r.cryptoLoot, 'CryptoLoot-style var miner not stopped (or its stop() threw)');
         assert.ok(r.nimiq, 'Nimiq $.miner not stopped and disconnected');
         assert.ok(r.globalsCleared, 'miner globals not set to null');
         assert.ok(!r.queueStub, 'a function of the queue stub was called');
         const out = await openPopup();
-        for (const e of ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)', 'WebMiner (inline)', 'Nimiq (inline)']) {
+        for (const e of ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)', 'Nimiq (inline)']) {
             assert.ok(out.rows.includes(e), `popup misses "${e}": [${out.rows.join(', ')}]`);
         }
         await d.openExt('options.html');
@@ -486,7 +486,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         const scripts = ['/lib/coinhive.min.js', 'coinhive.com:', 'cdn.userblocked.test:', '/ok.js'];
         const blocked = scripts.filter((part) => !hits.some((u) => u.includes(part)));
         assert.ok(blocked.length >= 2 && !blocked.includes('/ok.js'), 'blocked: ' + blocked.join(', '));
-        assert.deepEqual([...s.labels].sort(), ['CoinHive (inline)', 'Mineralt (inline)', 'Nimiq (inline)', 'WebMiner (inline)', 'Webminerpool (inline)']);
+        assert.deepEqual([...s.labels].sort(), ['CoinHive (inline)', 'Mineralt (inline)', 'Nimiq (inline)', 'Webminerpool (inline)']);
         assert.equal(s.badge, String(blocked.length + s.labels.length));
     }, { mv: 3, needs: 'actionCount' });
 

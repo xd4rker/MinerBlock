@@ -13,7 +13,7 @@
 
 So shape detectors (Phase 2) reach only Nimiq (sometimes), opd-ai and webturtle-via-Webminerpool. duco.js and cpu-web-miner need the family-agnostic hooks (Phase 3) or filters.
 
-The goal is to stop more of the miners actually deployed, counted by family, which means measuring first. The user said yes to three things: running an HTTP Archive BigQuery query (if the dry run is cheap), adding a family-agnostic check, and blocking consent-based miners too.
+The goal is to stop more of the miners actually deployed, counted by family, which means measuring first. The user said yes to three things: running an HTTP Archive BigQuery query (if the dry run is cheap), adding a family-agnostic check, and blocking consent-based miners too. The last one was reversed on 2026-12-25: miners that ask for consent themselves are left alone for now (see "Later: consent-based miners").
 
 Work goes on a new branch, `feat/more-miners`. There are four phases, each its own commit or PR.
 
@@ -67,7 +67,7 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 **Status:** first part done on branch `feat/more-detectors` (commit `017b7ac`, based on `refactor/minerkill-detectors`). `npm test`, `npm run test:browser`, `npm run test:firefox` (stable and ESR) pass; lint has only the known warnings.
 - Webminerpool forks: the archived perfekt.js files and `tkefrep.js` show two lineages. perfekt keeps `stopMining`/`totalhashes` but has `addWorkers` and `EverythingIsBinary`/`PerfektStart`. tkefrep renames them to `addW`, `EverythingIsLife`, `stopM`, `totalh`. Every one keeps `removeWorker`, `deleteAllWorkers`, `informWorker`, `on_servermsg`, `on_workermsg`, so the new detector matches those five and stops with `stopMining`, `stopM`, or else `deleteAllWorkers()`. Same label as Webminerpool. This also covers webturtle, so the `TurtleMiner` probe is dropped. Caveat: in the obfuscated forks the functions are assigned in encrypted code. That they end up on `window` as functions follows from their top-level `var` declarations, but it hasn't been seen at runtime.
 - Webminerpool's API is top-level functions, so the miner is the global object itself. The old scan only reached it through `window`/`self`/`frames` (nulling `self` on the way). The global object is now checked directly, by the Webminerpool detectors only, because the other shapes could match the window's native `stop()`. The aliases are skipped.
-- opd-ai `WebMiner`: label `WebMiner (inline)`.
+- opd-ai `WebMiner`: label `WebMiner (inline)`. Removed again on 2026-12-25 (consent-based).
 - One-level scan: own data properties of each global, no getters, no arrays, at most 1000 keys.
 - Rescans after 2, 5, 10, 30 and 60 s (cumulative 107 s), and on `load` if injected earlier. Each object is reported once; a rescan stops a restarted miner again.
 - CryptoLoot (commit `7ff2aef`): seven builds decoded as text (see the census). The CoinHive detector matches all of them. Its code calls the instance by the bare name `miner`, so `minerkill.js` now also looks up a top-level `let`/`const miner` by name. The MAIN-world script shares the page's global lexical scope in Chromium, Firefox and Firefox ESR, which answers the webturtle question above: `const miner` is reached that way too.
@@ -95,7 +95,7 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 - Messages that count: a stratum `login` only with `login`, `pass` and `agent` (an app's own `login` with a user name and password is left alone); `submit` only with a share (`job_id`, hex `nonce`, 64-hex `result`); `mining.subscribe`/`authorize`/`submit`; Coinhive `auth` with `site_key` and `type`, or a share; the Webminerpool `handshake` (`login`, `pool`, `version`) and `solved` share, which the plan did not list; Nimiq `register`; cpu-web-miner `start`; Duino `JOB,`. Messages longer than 4 KiB are skipped.
 - The stateful checks (Nimiq `share`, a cpu-web-miner `submit` after `start`) are dropped. The hook is in place before the first message, so the login or `start` already closes the socket.
 - A miner socket runs a scan at once, so a known family is also stopped by its own `stop()`, which ends its workers. Workers are terminated only when they are known to be miners (their script, below). A first version terminated every Worker of the page; the user decided against that collateral (2026-12-24). The cost: an unknown miner caught only by its socket can keep hashing its last job.
-- Worker scripts: `data:` URLs are decoded, and `blob:` URLs are read from the Blob remembered by `URL.createObjectURL` (media blobs skipped, revoked URLs forgotten, at most 100). Signatures: `cryptonight_hash`, `cn_slow_hash`, `hash_cn`, `_cwm_*`, `_nimiq_argon2_target`. opd-ai's `randomx` is too generic for a script search; its shape detector covers it.
+- Worker scripts: `data:` URLs are decoded, and `blob:` URLs are read from the Blob remembered by `URL.createObjectURL` (media blobs skipped, revoked URLs forgotten, at most 100). Signatures: `cryptonight_hash`, `cn_slow_hash`, `hash_cn`, `_cwm_*`, `_nimiq_argon2_target`. opd-ai's `randomx` is too generic for a script search, and the miner is left alone anyway (consent-based).
 - The page-world `WebAssembly` hook is dropped. No family hashes in the main thread.
 - The hooks are Proxies of the native functions, so `toString`, `name` and `length` still look native, and builtins (`Reflect.apply`, `JSON.parse`, `atob`, `Blob.prototype.text`, the native `close`/`terminate`) are taken before page scripts run. A page can still get a clean `WebSocket` from a same-origin iframe, since `allFrames` is false.
 - Scans also run on `DOMContentLoaded`.
@@ -128,7 +128,7 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 | Webminerpool and its forks (perfekt, tkefrep), webturtle | Webminerpool and fork detectors, protocol (`handshake`, `solved`), blocklist |
 | Mineralt | Mineralt detector, blocklist |
 | Nimiq | Nimiq detector, protocol (`register`) |
-| opd-ai WebMiner | WebMiner detector, protocol (stratum login with `agent`) |
+| opd-ai WebMiner | left alone on purpose (consent-based). Its login goes out from a socket inside its own Worker, which the `send` hook does not see |
 | cpu-web-miner | protocol (socket.io `start`), `data:` worker signature (`_cwm_*`) |
 | Unidentified obfuscated wasm miner (34 hosts) | blocklist only (host entries and `*n.2.1.js*` wildcards). Names are encrypted, so no shape; whether its socket messages match a known protocol is unknown |
 | duco.js / Duino | blocklist: `*/webminer.html?username=*` (the hidden iframe), `*/js/webminer/worker-*.js*`, `wss://server.duinocoin.com/ws*` (the worker's socket bridge, web miner v5.4), `server.duinocoin.com/legacy_job*` (its HTTP fallback), `wss://magi.duinocoin.com/*`. The rest of `server.duinocoin.com` is the wallet and API and stays reachable. Not covered inline: the miner runs in an iframe and opens its socket in a Worker. The `JOB,` check only helps a Duino miner that sends from the page |
@@ -137,6 +137,11 @@ Work goes on a new branch, `feat/more-miners`. There are four phases, each its o
 The plan's `wss://magi.duinocoin.com:14808` was out of date: the live worker (`worker-k9p2.js`, checked 2026-12-23) talks to `wss://server.duinocoin.com/ws` and falls back to HTTP `legacy_job`. Duino filters added on `feat/agnostic-hooks`.
 
 Done: a filter for `websocket-stratum-server.com` (`163d572`). Still open: the Webminerpool rerun of the HTTP Archive query, and `allFrames`.
+
+## Later: consent-based miners
+Miners that ask for consent themselves (opd-ai/webminer) are not detected for now. Existing blocklist entries stay, `authedmine.com` included. To look at later: block them by default and let the user allow them.
+- **Reuse the site whitelist.** It already turns MinerBlock off for one exact site. Little work, but it allows every miner on that site.
+- **Allow by family**, as a global option or per site. More precise, but a page can imitate a consent-based miner's shape, so the check must not become a way around the other detectors.
 
 ## Verification
 - Every phase: `npm test` (rules check, unit tests including the new `minerkill.test.mjs`), `npm run test:browser`, `npm run test:firefox` (stable and ESR), `npm run lint` (only the known warnings).

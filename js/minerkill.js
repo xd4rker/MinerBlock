@@ -37,6 +37,8 @@ const WMP_INTERNALS = ['removeWorker', 'deleteAllWorkers', 'informWorker', 'on_s
 // functions (a classic script's top-level declarations), so the global object
 // itself is checked too. Only for families whose shape cannot pick up the
 // window's own native stop().
+// Miners that ask for consent themselves (opd-ai/webminer) are left alone on
+// purpose, see docs/plan-increase-miner-support.md.
 const DETECTORS = [
 	{
 		name: 'Coinhive',
@@ -100,19 +102,6 @@ const DETECTORS = [
 			}
 		},
 	},
-	{
-		// opd-ai/webminer: window.webminer, and always WebMiner.activeMiner.
-		name: 'WebMiner',
-		label: 'WebMiner (inline)',
-		match: (obj) => typeof obj.isMining === 'function'
-			&& typeof obj.getStats === 'function'
-			&& typeof obj.pauseMining === 'function'
-			&& typeof obj.resumeMining === 'function'
-			&& typeof obj.stop === 'function'
-			&& typeof obj.mining === 'boolean'
-			&& obj.stats !== null && typeof obj.stats === 'object',
-		stop: (obj) => obj.stop(),
-	},
 ];
 
 // Delays between scans: miners that start late (after load, on a click, from
@@ -121,7 +110,7 @@ const DETECTORS = [
 const SCAN_DELAYS = [2000, 5000, 10000, 30000, 60000];
 
 // Own properties of one global looked at for miners held on a namespace
-// ($.miner, WebMiner.activeMiner). Bounds the cost of huge objects.
+// (such as $.miner). Bounds the cost of huge objects.
 const MAX_CHILDREN = 1000;
 
 // Objects already reported: each miner counts once, however many scans or
@@ -298,7 +287,7 @@ function isMinerMessage(data) {
 		return false;
 	}
 	const p = m.params;
-	// Monero stratum (xmrig, opd-ai WebMiner and most pool proxies).
+	// Monero stratum (xmrig and most pool proxies).
 	if(m.method === 'login') {
 		return isPlainObject(p) && typeof p.login === 'string' && typeof p.pass === 'string' && typeof p.agent === 'string';
 	}

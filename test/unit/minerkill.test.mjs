@@ -228,24 +228,15 @@ test('Webminerpool fork shape held in an object is stopped and nulled', () => {
     assert.deepEqual(events.map((e) => e.detail), ['Webminerpool (inline)']);
 });
 
-test('WebMiner (opd-ai): found as window.webminer and as WebMiner.activeMiner, reported once', () => {
+test('WebMiner (opd-ai) asks for consent itself: left alone', () => {
     const WebMiner = webMinerClass();
     const miner = new WebMiner();
     const { events, timers, context } = load({ WebMiner, webminer: miner });
     runTimers(timers);
-    assert.equal(miner.stopped, true);
-    assert.equal(context.webminer, null);
-    assert.equal(WebMiner.activeMiner, null);
-    assert.deepEqual(events.map((e) => e.detail), ['WebMiner (inline)']);
-
-    // Created by hand, so only the static field holds it.
-    const Only = webMinerClass();
-    const hidden = new Only();
-    const second = load({ WebMiner: Only });
-    runTimers(second.timers);
-    assert.equal(hidden.stopped, true);
-    assert.equal(Only.activeMiner, null);
-    assert.deepEqual(second.events.map((e) => e.detail), ['WebMiner (inline)']);
+    assert.equal(miner.stopped, false);
+    assert.equal(context.webminer, miner);
+    assert.equal(WebMiner.activeMiner, miner);
+    assert.deepEqual(events, []);
 });
 
 test('one level deep: a miner on a namespace object or function is stopped and nulled', () => {
@@ -367,8 +358,6 @@ test('look-alikes are left alone', () => {
         loneStop: { stopped: false, stop() { this.stopped = true; } },
         // Four of Webminerpool's five worker functions.
         notWmpFork: { stopped: false, removeWorker() {}, deleteAllWorkers() { this.stopped = true; }, informWorker() {}, on_servermsg() {}, stopMining() { this.stopped = true; } },
-        // WebMiner's methods, but `mining` is no boolean.
-        notWebMiner: { stopped: false, mining: 1, stats: {}, isMining() {}, getStats() {}, pauseMining() {}, resumeMining() {}, stop() { this.stopped = true; } },
         // Nimiq's startWork/stopWork/working/hashrate, but neither throttleWait nor numBlocksMined.
         notNimiq: { stopped: false, working: true, hashrate: 1, startWork() {}, stopWork() { this.stopped = true; } },
         // A namespace holding a look-alike, one level down.

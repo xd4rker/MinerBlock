@@ -7,7 +7,7 @@
         // Labels js/minerkill.js reports for the miners it stops. minerkill
         // runs in the page world and cannot import this file, so the strings
         // there must be kept identical (test/unit/utils.test.mjs checks).
-        INLINE_LABELS: ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)', 'WebMiner (inline)', 'Nimiq (inline)', 'Miner socket (inline)', 'Miner worker (inline)'],
+        INLINE_LABELS: ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)', 'Nimiq (inline)', 'Miner socket (inline)', 'Miner worker (inline)'],
 
         getDefaultSettings: function() {
 
