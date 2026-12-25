@@ -47,6 +47,7 @@ export const MINER_STATE = `({
     nimiq: window.nimiqStopped === true && window.nimiqDisconnected === true,
     lexical: window.lexicalStopped === true,
     lookalike: window.lookalikeStopped === true,
+    queueStub: window.queueStubCalled === true,
     poolClosed: window.poolClosed === true,
     chatOpen: window.chatOpen === true,
     minerWorkerAlive: window.minerWorkerAlive === true,
@@ -81,7 +82,7 @@ export async function startServer() {
   window.lookalike = { isRunning() { return false; }, stop() { window.lookalikeStopped = true; } };
   // A queue stub that answers every name with a function (Amplitude's
   // window.engagement): must be left alone, nothing called on it.
-  window.queueStub = new Proxy({}, { get: () => function () { window.lookalikeStopped = true; } });
+  window.queueStub = new Proxy({}, { get: () => function () { window.queueStubCalled = true; } });
   // opd-ai WebMiner, held only by its class's static field (one level down).
   window.FakeWebMiner = class {
     static activeMiner = null;
@@ -383,28 +384,34 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(r.stopped, 'inline miner not stopped');
     });
 
-    await step('inline miner killer stops CoinHive, Mineralt, Webminerpool, WebMiner and Nimiq, not look-alikes', async () => {
+    // The families every build knows, the MV2 baseline included.
+    await step('inline miner killer stops CoinHive, Mineralt and Webminerpool, not look-alikes', async () => {
         const r = await visit();
         assert.ok(r.stopped, 'CoinHive-style miner not stopped');
         assert.ok(r.mineralt, 'Mineralt-style miner not stopped');
         assert.ok(r.webminerpool, 'Webminerpool-style miner not stopped');
+        assert.ok(!r.lookalike, 'look-alike object without a site key was stopped');
+    });
+
+    await step('inline miner killer stops Webminerpool forks, WebMiner, CryptoLoot and Nimiq, not a queue stub', async () => {
+        const r = await visit();
         assert.ok(r.wmpFork, 'Webminerpool fork made of globals not stopped');
         assert.ok(r.webMiner, 'WebMiner on a static field not stopped');
         assert.ok(r.cryptoLoot, 'CryptoLoot-style var miner not stopped (or its stop() threw)');
         assert.ok(r.nimiq, 'Nimiq $.miner not stopped and disconnected');
         assert.ok(r.globalsCleared, 'miner globals not set to null');
-        assert.ok(!r.lookalike, 'look-alike object without a site key, or the queue stub, was stopped');
+        assert.ok(!r.queueStub, 'a function of the queue stub was called');
         const out = await openPopup();
         for (const e of ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)', 'WebMiner (inline)', 'Nimiq (inline)']) {
             assert.ok(out.rows.includes(e), `popup misses "${e}": [${out.rows.join(', ')}]`);
         }
         await d.openExt('options.html');
-    });
+    }, { mv: 3 });
 
     await step('inline miner killer stops a top-level const miner', async () => {
         const r = await visit(srv.url('site.test', '/lexical'));
         assert.ok(r.lexical, 'const miner not stopped: the MAIN-world script does not see the page\'s lexical globals');
-    });
+    }, { mv: 3 });
 
     await step('hooks: a pool login closes the socket before it is sent, only miner workers are terminated', async () => {
         const r = await visit(srv.url('site.test', '/hooks'));
@@ -424,7 +431,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(out.rows.includes('Miner worker (inline)'), `popup misses the worker: [${out.rows.join(', ')}]`);
         assert.ok(!out.rows.includes('Miner socket (inline)'), `socket counted on the workers page: [${out.rows.join(', ')}]`);
         await d.openExt('options.html');
-    });
+    }, { mv: 3 });
 
     await step('Duino-Coin web miner: iframe, worker and HTTP fallback blocked, API not', async () => {
         await visit(srv.url('site.test', '/duino'));
@@ -433,7 +440,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(!hit('/js/webminer/worker-'), 'web miner worker reached the server');
         assert.ok(!hit('/legacy_job'), 'legacy_job fallback reached the server');
         assert.ok(hit('server.duinocoin.com:' + srv.port + '/users/u'), 'the API call was blocked');
-    });
+    }, { mv: 3 });
 
     await step('miner script inside a third-party iframe is blocked', async () => {
         await visit(srv.url('site.test', '/frame'));
