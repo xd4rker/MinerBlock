@@ -16,6 +16,7 @@
 // was blocked.
 
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
@@ -40,15 +41,28 @@ export const MINER_STATE = `({
     stopped: window.minerStopped === true,
     mineralt: window.mineraltStopped === true,
     webminerpool: window.wmpStopped === true,
+    wmpFork: window.wmpForkStopped === true,
+    webMiner: window.webMinerStopped === true,
+    cryptoLoot: window.crltStopped === true,
+    nimiq: window.nimiqStopped === true && window.nimiqDisconnected === true,
+    lexical: window.lexicalStopped === true,
     lookalike: window.lookalikeStopped === true,
+    queueStub: window.queueStubCalled === true,
+    poolClosed: window.poolClosed === true,
+    chatOpen: window.chatOpen === true,
+    minerWorkerAlive: window.minerWorkerAlive === true,
+    blobWorkerAlive: window.blobWorkerAlive === true,
+    okWorkerAlive: window.okWorkerAlive === true,
+    ownWorkerAlive: window.ownWorkerAlive === true,
     globalsCleared: 'fakeMiner' in window && window.fakeMiner === null
-        && window.fakeMineralt === null && window.fakeWmp === null,
+        && window.fakeMineralt === null && window.fakeWmp === null
+        && window.miner === null && window.$.miner === null,
 })`;
 
 // Hostnames the pages use; drivers must resolve all of them to 127.0.0.1.
 export const HOSTS = [
     'site.test', 'other.test', 'frame.test', 'coinhive.com', 'cdn.userblocked.test',
-    'wsonly.test', 'pool.wsonly.test',
+    'wsonly.test', 'pool.wsonly.test', 'server.duinocoin.com',
     'xn--mnchen-3ya.de', // münchen.de, for the IDN user filter
 ];
 
@@ -66,6 +80,34 @@ export async function startServer() {
   window.fakeWmp = { addWorker() {}, startMining() {}, totalhashes: 0, stopMining() { window.wmpStopped = true; } };
   // Has isRunning/stop like CoinHive, but no site key: must be left alone.
   window.lookalike = { isRunning() { return false; }, stop() { window.lookalikeStopped = true; } };
+  // A queue stub that answers every name with a function (Amplitude's
+  // window.engagement): must be left alone, nothing called on it.
+  window.queueStub = new Proxy({}, { get: () => function () { window.queueStubCalled = true; } });
+  // opd-ai WebMiner asks for consent itself: must be left alone.
+  window.FakeWebMiner = class {
+    static activeMiner = null;
+    constructor() { this.mining = true; this.stats = {}; this.constructor.activeMiner = this; }
+    isMining() { return this.mining; } getStats() { return {}; } pauseMining() {} resumeMining() {}
+    stop() { window.webMinerStopped = true; }
+  };
+  new FakeWebMiner();
+  // CryptoLoot 4.9.x: its stop() calls the instance by its global name, so
+  // the miner killer must stop it before it clears the global.
+  var miner = { _siteKey: 'k', isRunning() { return true; }, _emit() {},
+    stop() { miner._emit('close'); window.crltStopped = true; } };
+  // Nimiq NanoPoolMiner as nimiq/web-miner holds it: $.miner, getters on the prototype.
+  window.$ = { miner: new (class {
+    startWork() {} stopWork() { window.nimiqStopped = true; } disconnect() { window.nimiqDisconnected = true; }
+    get working() { return true; } get hashrate() { return 5; } get throttleWait() { return 100; }
+  })() };
+</script>
+<script>
+  // A Webminerpool fork as easyhash.de's tkefrep.js defines it: top-level
+  // functions with a renamed API, so the miner is the global object itself.
+  function removeWorker() {} function deleteAllWorkers() {} function informWorker() {}
+  function on_servermsg() {} function on_workermsg() {} function addW() {} function EverythingIsLife() {}
+  function stopM() { window.wmpForkStopped = true; }
+  var totalh = 0;
 </script>
 <script src="/lib/coinhive.min.js"></script>
 <script src="http://coinhive.com:${port}/lib/x.js"></script>
@@ -75,6 +117,50 @@ export async function startServer() {
         '/frame': () => `<!doctype html><title>frame</title>
 <iframe src="http://frame.test:${port}/inner"></iframe>`,
         '/inner': () => `<!doctype html><script src="/lib/coinhive.min.js"></script>`,
+        // A top-level const miner (webturtle; CryptoLoot works with one too): no
+        // window property, only a name in the global lexical scope.
+        '/lexical': () => `<!doctype html><title>lexical</title>
+<script>
+  const miner = { _siteKey: 'k', isRunning() { return true; }, _emit() {},
+    stop() { miner._emit('close'); window.lexicalStopped = true; } };
+</script>`,
+        // Miners the scan cannot reach (a closure here, an ES module in
+        // cpu-web-miner): caught by the protocol on their socket (/hooks) and
+        // by the script of their workers (/workers). The chat socket and the
+        // plain workers must be left alone, also on the page whose socket is
+        // a miner's.
+        '/hooks': () => `<!doctype html><title>hooks</title>
+<script>
+  (() => {
+    const pool = new WebSocket('ws://site.test:${port}/pool');
+    pool.onopen = () => pool.send(JSON.stringify({ id: 1, jsonrpc: '2.0', method: 'login',
+      params: { login: 'wallet', pass: 'x', agent: 'webminer/1.0' } }));
+    pool.onclose = () => { window.poolClosed = true; };
+    const chat = new WebSocket('ws://site.test:${port}/chat');
+    chat.onopen = () => { chat.send(JSON.stringify({ method: 'login', params: { login: 'alice', pass: 'pw' } }));
+      window.chatOpen = true; };
+    chat.onclose = () => { window.chatOpen = false; };
+    // Posts after the pool login was refused: a miner socket must not
+    // terminate the page's other workers.
+    const own = new Worker('data:text/javascript,' + encodeURIComponent('setTimeout(() => postMessage("alive"), 800)'));
+    own.onmessage = () => { window.ownWorkerAlive = true; };
+  })();
+</script>`,
+        '/workers': () => `<!doctype html><title>workers</title>
+<script>
+  (() => {
+    const glue = 'var Module = {}; Module["_cwm_yespower"] = function () {}; postMessage("alive");';
+    const minerWorker = new Worker('data:text/javascript;base64,' + btoa(glue));
+    minerWorker.onmessage = () => { window.minerWorkerAlive = true; };
+    const blobUrl = URL.createObjectURL(new Blob(['self.cryptonight_hash = 1; setTimeout(() => postMessage("alive"), 300);'],
+      { type: 'text/javascript' }));
+    const blobWorker = new Worker(blobUrl);
+    URL.revokeObjectURL(blobUrl);
+    blobWorker.onmessage = () => { window.blobWorkerAlive = true; };
+    const okWorker = new Worker('data:text/javascript,' + encodeURIComponent('postMessage("alive")'));
+    okWorker.onmessage = () => { window.okWorkerAlive = true; };
+  })();
+</script>`,
         // A websocket-only filter (WS_ONLY_FILTER) must block the socket but
         // not ordinary requests to the same host.
         '/ws': () => `<!doctype html><title>ws</title>
@@ -91,6 +177,16 @@ export async function startServer() {
   for (let i = 0; i < 200; i++) document.dispatchEvent(new CustomEvent('minerBlocked', { detail: 'forged ' + i }));
   for (const l of ${JSON.stringify(KNOWN_INLINE)}) document.dispatchEvent(new CustomEvent('minerBlocked', { detail: l }));
 </script>`,
+        // duco.js's hidden iframe, the official Duino-Coin worker and its HTTP
+        // fallback: all blocked by the bundled list. The API call duco.js
+        // makes for stats must load.
+        '/duino': () => `<!doctype html><title>duino</title>
+<iframe style="display:none" src="/webminer.html?username=u&threads=1&rigid=duco.js&keyinput="></iframe>
+<script>
+  new Worker('http://site.test:${port}/js/webminer/worker-k9p2.js?v=5.4.4');
+  fetch('http://server.duinocoin.com:${port}/legacy_job?u=u&i=x&nocache=1').catch(() => {});
+  fetch('http://server.duinocoin.com:${port}/users/u').catch(() => {});
+</script>`,
         // A script from an IDN host, blocked by the user filter "*://*.münchen.de/*".
         '/idn': () => `<!doctype html><title>idn</title>
 <script src="http://xn--mnchen-3ya.de:${port}/x.js"></script>`,
@@ -101,9 +197,33 @@ export async function startServer() {
         res.writeHead(200, { 'content-type': page ? 'text/html' : 'text/javascript' });
         res.end(page ? page() : '');
     });
+    // Sockets to /pool and /chat are accepted, and every text message they
+    // get is recorded as "wsmsg <path> <text>"; the others are dropped.
     server.on('upgrade', (req, socket) => {
         hits.push(`ws://${req.headers.host}${req.url}`);
-        socket.destroy();
+        if (req.url !== '/pool' && req.url !== '/chat') {
+            socket.destroy();
+            return;
+        }
+        const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+        socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+        let buf = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+            buf = Buffer.concat([buf, chunk]);
+            // Client frames are masked; the test pages send short ones (< 64 KiB).
+            while (buf.length >= 6) {
+                const op = buf[0] & 0x0f;
+                let len = buf[1] & 0x7f, at = 2;
+                if (len === 126) { len = buf.readUInt16BE(2); at = 4; }
+                if (buf.length < at + 4 + len) break;
+                const mask = buf.subarray(at, at + 4);
+                const data = Buffer.from(buf.subarray(at + 4, at + 4 + len)).map((b, i) => b ^ mask[i % 4]);
+                buf = buf.subarray(at + 4 + len);
+                if (op === 1) hits.push(`wsmsg ${req.url} ${data.toString()}`);
+                if (op === 8) { socket.end(); return; }
+            }
+        });
+        socket.on('error', () => {});
     });
     await new Promise((r) => server.listen(0, r)); // dual-stack
     port = server.address().port;
@@ -264,19 +384,63 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         assert.ok(r.stopped, 'inline miner not stopped');
     });
 
+    // The families every build knows, the MV2 baseline included.
     await step('inline miner killer stops CoinHive, Mineralt and Webminerpool, not look-alikes', async () => {
         const r = await visit();
         assert.ok(r.stopped, 'CoinHive-style miner not stopped');
         assert.ok(r.mineralt, 'Mineralt-style miner not stopped');
         assert.ok(r.webminerpool, 'Webminerpool-style miner not stopped');
-        assert.ok(r.globalsCleared, 'miner globals not set to null');
         assert.ok(!r.lookalike, 'look-alike object without a site key was stopped');
+    });
+
+    await step('inline miner killer stops Webminerpool forks, CryptoLoot and Nimiq, not a queue stub or a consent-based miner', async () => {
+        const r = await visit();
+        assert.ok(r.wmpFork, 'Webminerpool fork made of globals not stopped');
+        assert.ok(!r.webMiner, 'consent-based WebMiner was stopped');
+        assert.ok(r.cryptoLoot, 'CryptoLoot-style var miner not stopped (or its stop() threw)');
+        assert.ok(r.nimiq, 'Nimiq $.miner not stopped and disconnected');
+        assert.ok(r.globalsCleared, 'miner globals not set to null');
+        assert.ok(!r.queueStub, 'a function of the queue stub was called');
         const out = await openPopup();
-        for (const e of ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)']) {
+        for (const e of ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)', 'Nimiq (inline)']) {
             assert.ok(out.rows.includes(e), `popup misses "${e}": [${out.rows.join(', ')}]`);
         }
         await d.openExt('options.html');
-    });
+    }, { mv: 3 });
+
+    await step('inline miner killer stops a top-level const miner', async () => {
+        const r = await visit(srv.url('site.test', '/lexical'));
+        assert.ok(r.lexical, 'const miner not stopped: the MAIN-world script does not see the page\'s lexical globals');
+    }, { mv: 3 });
+
+    await step('hooks: a pool login closes the socket before it is sent, only miner workers are terminated', async () => {
+        const r = await visit(srv.url('site.test', '/hooks'));
+        assert.ok(hit('ws://site.test:' + srv.port + '/pool'), 'pool socket never opened');
+        assert.ok(!hit('wsmsg /pool'), 'the pool login reached the server');
+        assert.ok(r.poolClosed, 'pool socket not closed');
+        assert.ok(hit('wsmsg /chat {"method":"login"'), 'the chat login did not reach the server');
+        assert.ok(r.chatOpen, 'chat socket closed');
+        assert.ok(r.ownWorkerAlive, 'the page\'s own worker was terminated with the miner socket');
+        const socketOut = await openPopup();
+        assert.ok(socketOut.rows.includes('Miner socket (inline)'), `popup misses the socket: [${socketOut.rows.join(', ')}]`);
+        const w = await visit(srv.url('site.test', '/workers'));
+        assert.ok(!w.minerWorkerAlive, 'data: worker with miner code ran');
+        assert.ok(!w.blobWorkerAlive, 'blob: worker with miner code ran');
+        assert.ok(w.okWorkerAlive, 'plain data: worker did not run');
+        const out = await openPopup();
+        assert.ok(out.rows.includes('Miner worker (inline)'), `popup misses the worker: [${out.rows.join(', ')}]`);
+        assert.ok(!out.rows.includes('Miner socket (inline)'), `socket counted on the workers page: [${out.rows.join(', ')}]`);
+        await d.openExt('options.html');
+    }, { mv: 3 });
+
+    await step('Duino-Coin web miner: iframe, worker and HTTP fallback blocked, API not', async () => {
+        await visit(srv.url('site.test', '/duino'));
+        assert.ok(hit('/duino'), 'page did not load');
+        assert.ok(!hit('webminer.html'), 'webminer.html iframe reached the server');
+        assert.ok(!hit('/js/webminer/worker-'), 'web miner worker reached the server');
+        assert.ok(!hit('/legacy_job'), 'legacy_job fallback reached the server');
+        assert.ok(hit('server.duinocoin.com:' + srv.port + '/users/u'), 'the API call was blocked');
+    }, { mv: 3 });
 
     await step('miner script inside a third-party iframe is blocked', async () => {
         await visit(srv.url('site.test', '/frame'));
@@ -322,7 +486,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         const scripts = ['/lib/coinhive.min.js', 'coinhive.com:', 'cdn.userblocked.test:', '/ok.js'];
         const blocked = scripts.filter((part) => !hits.some((u) => u.includes(part)));
         assert.ok(blocked.length >= 2 && !blocked.includes('/ok.js'), 'blocked: ' + blocked.join(', '));
-        assert.deepEqual([...s.labels].sort(), ['CoinHive (inline)', 'Mineralt (inline)', 'Webminerpool (inline)']);
+        assert.deepEqual([...s.labels].sort(), ['CoinHive (inline)', 'Mineralt (inline)', 'Nimiq (inline)', 'Webminerpool (inline)']);
         assert.equal(s.badge, String(blocked.length + s.labels.length));
     }, { mv: 3, needs: 'actionCount' });
 
@@ -338,12 +502,24 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
 
     await step('popup lists what was blocked on the tab', async () => {
         await visit();
-        const out = await openPopup();
         // MV2 lists root domains of blocked requests; MV3 lists filter labels.
         const expected = MV === 3 ? ['coinhive.min.js', 'coinhive.com', 'CoinHive (inline)']
                                   : ['site.test', 'coinhive.com', 'CoinHive (inline)'];
+        // The browser and the background record a blocked request or a kill
+        // a little after the page has loaded, so reopen the popup until all
+        // labels are there. Few tries: each one costs two getMatchedRules
+        // calls, which Chrome rate-limits.
+        let out;
+        const seen = [];
+        for (let i = 0; i < 4; i++) {
+            if (i) await sleep(1000);
+            out = await openPopup();
+            seen.push(out.rows.join(', '));
+            if (expected.every((e) => out.rows.includes(e))) break;
+        }
+        if (seen.length > 1) console.log(`  note: popup needed ${seen.length} tries; earlier rows: ${seen.slice(0, -1).map((s) => `[${s}]`).join(' ')}`);
         for (const e of expected) {
-            assert.ok(out.rows.includes(e), `missing "${e}" in [${out.rows.join(', ')}] (count ${out.num}) ${out.errors.join('; ')}`);
+            assert.ok(out.rows.includes(e), `missing "${e}" in [${out.rows.join(', ')}] (count ${out.num}) ${out.errors.join('; ')}; tries: ${seen.map((s) => `[${s}]`).join(' ')}`);
         }
         assert.equal(Number(out.num), out.rows.length);
         assert.deepEqual(out.buttons, ['pauseButton', 'addWlist']);
@@ -354,7 +530,7 @@ export async function runScenarios(d, srv, { only: onlyNames } = {}) {
         await visit(srv.url('site.test', '/spam'));
         const out = await openPopup();
         assert.deepEqual(out.rows.filter((r) => !KNOWN_INLINE.includes(r)), [], 'forged labels listed: ' + out.rows.join(', '));
-        assert.ok(out.rows.length > 0 && out.rows.length <= 3, `rows: ${out.rows.join(', ')}`);
+        assert.ok(out.rows.length > 0 && out.rows.length <= KNOWN_INLINE.length, `rows: ${out.rows.join(', ')}`);
         assert.equal(Number(out.num), out.rows.length);
         // Nothing is blocked on this page, so the badge is the inline kills alone.
         const tab = await siteTab();

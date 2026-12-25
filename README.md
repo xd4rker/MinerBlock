@@ -6,7 +6,18 @@ MinerBlock is an efficient browser extension that aims to block browser-based cr
 ![Alt text](https://user-images.githubusercontent.com/7257362/196050130-72c290b9-cb29-40da-8dad-6792f8c9d7ad.png)
 
 # How does it work?
-The extension uses two different approaches to block miners. The first one is based on blocking requests/scripts loaded from a blacklist, this is the traditional approach adopted by most ad-blockers and other mining blockers. The other approach which makes MinerBlock more efficient against cryptojacking is detecting potential mining behaviour inside loaded scripts and kills them immediately. This makes the extension able to block inline scripts as well as miners running through proxies.
+The extension uses two approaches to block miners.
+
+**Blocklist.** Requests to known miner scripts, pools and WebSocket proxies are blocked, as most ad-blockers and other mining blockers do. The list is `assets/filters.txt`, turned into a `declarativeNetRequest` ruleset.
+
+**Inline miner killer.** For miners the blocklist doesn't know (inline scripts, self-hosted copies, renamed forks, miners behind proxies), `js/minerkill.js` runs in each page before the page's own scripts and stops what it finds in two ways:
+
+- *Known miner objects.* The page's globals, and one level below them (such as `$.miner`), are checked for the shape of a known miner family: CoinHive and its clones such as CryptoLoot, Mineralt, Webminerpool and its renamed forks, and Nimiq. A top-level `let`/`const miner` is checked too. Each shape needs several distinctive members, never a lone `stop()`. A match is stopped with the miner's own stop function. The check runs on `DOMContentLoaded`, on `load` and again after 2, 7, 17, 47 and 107 seconds, so miners that start late are caught too.
+- *Mining protocol and hashing code*, for miners kept where no global reaches (ES modules, closures):
+  - every message a page sends on a WebSocket is read, and a pool login or share (stratum, Coinhive, Webminerpool, Nimiq pool, cpu-web-miner, Duino-Coin) is not sent. The socket is closed; a worker is terminated only if its own script is miner code (next point).
+  - a Worker started from a `data:` or `blob:` URL whose script contains miner hashing code is terminated.
+
+Each stopped miner is listed in the popup (for example "CoinHive (inline)", "Miner socket (inline)") and counted on the badge. The killer runs in the top frame only; miners in iframes are left to the blocklist. Miners that ask for consent themselves (opd-ai WebMiner) are not detected for now.
 
 # Supported browsers
 Version 2 is a Manifest V3 extension:
@@ -30,6 +41,8 @@ sh scripts/get-test-browsers.sh       # pinned Firefox stable + ESR and geckodri
 npm run test:firefox                  # end-to-end check in Firefox (geckodriver)
 npm run test:firefox -- --migrate     # update from the MV2 build on master, settings must survive
 npm run test:firefox -- --mv2         # same checks against the old MV2 build on master
+
+node test/browser/fp-crawl.mjs        # manual: top Tranco sites in Chromium, expects no inline kill
 ```
 
 The end of `filters.txt` holds entries imported from the MIT-licensed [NoCoin Filter List](https://github.com/hoshsadiq/adblock-nocoin-list). `node scripts/import-lists.mjs` prints the upstream entries that are still missing, already converted; add `--skipped` to see what was left out and why (rules limited to certain sites, regex rules, file names too generic to block everywhere). Review its output before pasting it in, then run `npm run build:rules`.

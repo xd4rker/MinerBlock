@@ -29,13 +29,13 @@ test('getDomain: garbage gives nothing a whitelist check would accept', () => {
 
 test('every INLINE_LABELS string is what js/minerkill.js reports', () => {
     const minerkill = readFileSync(new URL('../../js/minerkill.js', import.meta.url), 'utf8');
-    assert.equal(utils.INLINE_LABELS.length, 3);
-    for (const label of utils.INLINE_LABELS) {
-        assert.ok(minerkill.includes(`triggerMblockEvent('${label}')`), label);
-    }
-    // ... and minerkill.js reports nothing else.
-    const reported = [...minerkill.matchAll(/triggerMblockEvent\('([^']+)'\)/g)].map((m) => m[1]);
-    assert.deepEqual(reported.sort(), [...utils.INLINE_LABELS].sort());
+    // Every report goes through the label of a DETECTORS or HOOKS entry ...
+    const calls = [...minerkill.matchAll(/(?<!function )triggerMblockEvent\(([^)]*)\)/g)].map((m) => m[1]);
+    assert.deepEqual(calls, ['detector.label', 'hook.label']);
+    // ... and those labels are exactly INLINE_LABELS.
+    const reported = new Set([...minerkill.matchAll(/\blabel: '([^']+)'/g)].map((m) => m[1]));
+    assert.equal(utils.INLINE_LABELS.length, 6);
+    assert.deepEqual([...reported].sort(), [...utils.INLINE_LABELS].sort());
 });
 
 test('normalizeWhiteList lowercases, trims and de-duplicates MV2 entries', () => {

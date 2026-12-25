@@ -306,12 +306,12 @@ test('dynamic rules outside both ID ranges are removed', async () => {
 test('a persisted minerkill registration from another version is brought up to date in place', async () => {
     const t = load({ settings: settingsWith({}) });
     t.st.scripts = [{ id: 'minerkill', js: ['js/old-minerkill.js'], matches: ['http://*/*', 'https://*/*'],
-        runAt: 'document_start', world: 'MAIN', allFrames: true, persistAcrossSessions: true }];
+        runAt: 'document_idle', world: 'MAIN', allFrames: true, persistAcrossSessions: true }];
     await t.ctx.applyState();
     assert.deepEqual(t.writes().filter((c) => c.name.endsWith('ContentScripts')).map((c) => c.name), ['updateContentScripts']);
     const s = t.st.scripts[0];
     assert.deepEqual([s.js, s.runAt, s.allFrames, s.excludeMatches, s.persistAcrossSessions],
-        [['js/minerkill.js'], 'document_idle', false, [], true]);
+        [['js/minerkill.js'], 'document_start', false, [], true]);
     t.calls.length = 0;
     await t.ctx.applyState();
     assert.deepEqual(t.writes().filter((c) => c.name.endsWith('ContentScripts')), []);

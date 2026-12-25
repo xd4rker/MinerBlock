@@ -32,6 +32,8 @@
 *://*/*lib/crypta.js*
 *://*/*bitrix/js/main/core/core_tasker.js*
 *://*/*bitrix/js/main/core/core_loader.js*
+*://*/*webminer.html?username=*
+*://*/*js/webminer/worker-*.js*
 
 # --[ Specific blocking ]------------------------------
 
@@ -551,6 +553,7 @@
 *://*.tercabilis.info/*
 *://*.hostingcloud.racing/*
 *://*.gxbrowser.net/*
+*://server.duinocoin.com/legacy_job*
 
 # --[ Websocket blocking ]------------------------------
 
@@ -695,6 +698,7 @@ wss://*.mmc.center/*
 wss://*.flnqmin.org/*
 wss://*.arizona-miner.tk/*
 wss://*.laferia.cr/*
+wss://*.websocket-stratum-server.com/*
 wss://*.uoldid.ru/*
 wss://*.imhvlhaelvvbrq.ru/*
 wss://*.herphemiste.com/*
@@ -746,6 +750,8 @@ wss://*.jscoinminer.com/*
 wss://*.tercabilis.info/*
 wss://*.hostingcloud.win/*
 wss://*.statdynamic.com/*
+wss://server.duinocoin.com/ws*
+wss://magi.duinocoin.com/*
 
 # --[ Imported lists ]------------------------------
 #
